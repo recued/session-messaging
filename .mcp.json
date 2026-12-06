@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "session_messaging": {
+      "type": "stdio",
+      "command": "${SESSION_MESSAGING_NODE}",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/src/cli.mjs", "_mcp-claude"],
+      "env": {
+        "SESSION_MESSAGING_CLAUDE_BINDING": "${SESSION_MESSAGING_CLAUDE_BINDING}"
+      }
+    }
+  }
+}

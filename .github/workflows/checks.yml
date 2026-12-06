@@ -1,0 +1,47 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Node 24 on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            artifact: npm-linux
+          - runner: macos-15
+            artifact: npm-macos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level high
+      - run: npm test
+      - name: Install native test clients
+        run: |
+          npm install --prefix "$RUNNER_TEMP/session-messaging-clients" --no-audit --no-fund \
+            @openai/codex@0.173.0 @anthropic-ai/claude-code@2.1.335
+          printf '%s\n' "$RUNNER_TEMP/session-messaging-clients/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Test the installed package
+        run: npm run test:package -- --native --output "$RUNNER_TEMP/session-messaging.tgz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/session-messaging.tgz
+          if-no-files-found: error
