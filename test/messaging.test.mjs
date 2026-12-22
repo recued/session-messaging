@@ -236,8 +236,8 @@ suite('session messaging', { concurrency: 4 }, () => {
     git('add', '.');
     git('commit', '--date', hoursAgo(48), '-m', 'Fix "router" tests');
     const [me, user] = [await codex(), await codex()];
-    await user.write(codexCall(1, 'text(await tools.exec_command({cmd:"echo Fix && echo tests >> src/café.ts"}))'));
-    // Without the commit command in any log, the files of the commit are the best hint.
+    await user.write(codexCall(1, 'text(await tools.exec_command({cmd:"echo router >> src/café.ts"}))'));
+    // That command has a word of the message, but does not commit. So the files of the commit are the best hint.
     assert.match((await cli(me, 'who', 'HEAD')).stdout, new RegExp(`^${user.short}  Codex        \\(no title\\)  used its files 1 hour ago\\nAsk`));
 
     const [author, rebaser] = [await claude(), await claude()];
