@@ -4,21 +4,25 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { claudeLog, sendToClaude } from './claude.mjs';
 import { codexLog, sendToCodex } from './codex.mjs';
-import { matchingLines, strings } from './log.mjs';
+import { matchingLines, textsIn } from './log.mjs';
 import {
   addressedTo, composeMessage, MAX_REPLIES, MAX_TEXT_LENGTH, newMessageId, parseMessageId, quoteOf, receivedMessages, shortId,
 } from './message.mjs';
+import { changeHooks } from './hooks.mjs';
+import { openQuestions, questionList } from './inbox.mjs';
 import { displayPath } from './projects.mjs';
 import { clearTitle, currentSession, describeSession, matchSession, openRoster, setTitle } from './roster.mjs';
 
 const entry = fileURLToPath(import.meta.url);
 const help = `Usage
   session-messaging sessions [--all] [--json]
-  session-messaging send SESSION TEXT
-  session-messaging broadcast TEXT [--wake]
-  session-messaging reply MESSAGE_ID TEXT
+  session-messaging send SESSION TEXT [--ask]
+  session-messaging broadcast TEXT [--ask] [--wake]
+  session-messaging reply MESSAGE_ID TEXT [--ask]
+  session-messaging inbox
   session-messaging status MESSAGE_ID
   session-messaging title TEXT | title --clear
+  session-messaging hooks install | hooks remove
   session-messaging doctor
 
 Run these from the shell tool of an open Codex or Claude Code session. Every open session can
@@ -27,11 +31,13 @@ receive messages. There is nothing to start and nothing to join.
 sessions   Lists the open sessions in this project. --all adds the other projects.
 send       SESSION is an ID from the list. A closed Codex thread also works.
 broadcast  Reaches the busy sessions in this project. --wake adds the idle ones.
+--ask      Marks the message as a question. It stays in the recipient's inbox until answered.
+inbox      Lists the questions this session has not answered.
 status     Shows whether each recipient has the message, and the replies to it.
+hooks      Shows open questions again when a session resumes or its client compacts it.
 
 --provider codex|claude  Choose the client if the shell has the environment of both.
---codex-socket PATH      Use a local Codex App Server other than the daemon.
-`;
+--codex-socket PATH      Use a local Codex App Server other than the daemon.`;
 
 const nothingToDo = 'Every open Codex and Claude Code session can receive messages. Run sessions to see them.';
 const retiredCommands = {
@@ -62,6 +68,8 @@ function ownLog({ client, id }) {
   return log?.endsWith('.jsonl') ? log : undefined;
 }
 
+const received = (log, id) => receivedMessages(matchingLines(log, [addressedTo(id)]), id);
+
 function reasonFor(error) {
   if (error.code === 'EPERM' || error.code === 'EACCES') return 'the sandbox of this shell blocked the connection. Run the command outside the sandbox';
   if (error.code === 'ECONNREFUSED' || error.code === 'ENOENT') return 'the session has closed';
@@ -87,7 +95,7 @@ async function deliver({ me, codex, codexSocket }, recipients, { kind, text, dep
     });
     try {
       const state = to.client === 'claude' ? await sendToClaude(to, id, content) : await sendToCodex(codex, to.id, content);
-      return { to, state, detail: to.closed ? 'closed now, and reads it when it is opened again' : details[state] };
+      return { to, state, detail: to.closed ? 'not open now, and reads it when it is opened again' : details[state] };
     } catch (error) {
       return { to, state: 'failed', detail: reasonFor(error) };
     }
@@ -97,29 +105,34 @@ async function deliver({ me, codex, codexSocket }, recipients, { kind, text, dep
   print([`${kind} ${id}${replyTo ? ` to ${replyTo}` : ''}`, ...lines].join('\n'));
 }
 
-function listSessions({ me, project, sessions, notes }, { all, json }) {
+function listSessions({ me, project: here, sessions, notes }, { all, json }) {
+  for (const note of notes) process.stderr.write(`${note}\n`);
   const visible = sessions.filter(({ id, scripted }) => !scripted || id === me?.id);
-  const shown = visible.filter((session) => all || session.project === project);
+  const shown = visible.filter(({ project }) => all || project === here);
   if (json) {
-    print(JSON.stringify(shown.map(({ client, id, busy, title, cwd, folder, ...session }) => ({
-      id, shortId: shortId(id), client, state: busy ? 'busy' : 'idle', title: title ?? null, project: session.project, folder, cwd, current: id === me?.id,
+    print(JSON.stringify(shown.map(({ client, id, busy, title = null, project, folder, cwd }) => ({
+      id, shortId: shortId(id), client, state: busy ? 'busy' : 'idle', title, project, folder, cwd, current: id === me?.id,
     })), null, 2));
     return;
   }
-  if (!shown.length) print(`No open sessions in ${displayPath(project)}.`);
-  for (const [path, members] of Map.groupBy(shown, (session) => session.project)) {
+  if (!shown.length) print(`No open sessions in ${displayPath(here)}.`);
+  for (const [path, members] of Map.groupBy(shown, ({ project }) => project)) {
     const width = Math.max(...members.map(({ folder }) => folder.length));
     print(`${displayPath(path)}: ${count(members.length, 'open session')}`);
-    for (const { id, clientName, busy, folder, title } of members) {
-      print(`${shortId(id)}  ${clientName.padEnd(11)}  ${busy ? 'busy' : 'idle'}  ${folder.padEnd(width)}  ${title ?? '(no title)'}${id === me?.id ? ' (this session)' : ''}`);
+    for (const { id, clientName, busy, folder, title = '(no title)' } of members) {
+      print(`${shortId(id)}  ${clientName.padEnd(11)}  ${busy ? 'busy' : 'idle'}  ${folder.padEnd(width)}  ${title}${id === me?.id ? ' (this session)' : ''}`);
     }
   }
   const others = visible.length - shown.length;
   if (others) print(`${count(others, 'open session')} in other projects. Add --all to list them.`);
-  for (const note of notes) process.stderr.write(`${note}\n`);
 }
 
-async function broadcast(roster, { wake }, words) {
+async function send(roster, { ask }, [session, ...words]) {
+  const text = messageText(words, 'send SESSION TEXT');
+  await deliver(roster, [findRecipient(roster, session)], { kind: ask ? 'Question' : 'Message', text });
+}
+
+async function broadcast(roster, { ask, wake }, words) {
   const text = messageText(words, 'broadcast TEXT');
   const { me, sessions, notes } = roster;
   const peers = sessions.filter(({ id, project, scripted }) => id !== me.id && project === me.project && !scripted);
@@ -130,28 +143,31 @@ async function broadcast(roster, { wake }, words) {
     ...idle.map((session) => `  ${describeSession(session)}`),
   ];
   if (!recipients.length) throw new Error(['Not sent. No other session in this project is ' + (idle.length ? 'busy.' : 'open.'), ...skipped, ...notes].join('\n'));
-  await deliver(roster, recipients, { kind: 'Message', text, broadcast: true });
+  await deliver(roster, recipients, { kind: ask ? 'Question' : 'Message', text, broadcast: true });
   if (skipped.length) print(skipped.join('\n'));
 }
 
-async function reply(roster, options, [messageId, ...words]) {
+async function reply(roster, { ask }, [messageId, ...words]) {
   const text = messageText(words, 'reply MESSAGE_ID TEXT');
   const { sender, depth } = parseMessageId(messageId);
-  if (depth >= MAX_REPLIES) throw new Error(`This exchange has reached ${MAX_REPLIES} replies. Use send for a new topic.`);
+  // The last reply in a chain cannot be a question, because nobody could answer it.
+  if (depth + (ask ? 1 : 0) >= MAX_REPLIES) throw new Error(`This exchange has reached ${MAX_REPLIES} replies. Use send for a new topic.`);
+  if (sender === shortId(roster.me.id)) throw new Error('This session sent that message itself. Reply to an answer, or use send.');
   const to = findRecipient(roster, sender);
   const log = ownLog(roster.me);
-  const original = log && receivedMessages(log, roster.me.id).get(messageId);
-  await deliver(roster, [to], { kind: 'Reply', text, depth: depth + 1, replyTo: messageId, quote: quoteOf(original) });
+  const original = log && received(log, roster.me.id).get(messageId);
+  await deliver(roster, [to], { kind: ask ? 'Question' : 'Reply', text, depth: depth + 1, replyTo: messageId, quote: quoteOf(original) });
 }
 
 // The sender's own log has the list that send or broadcast printed. Each recipient's log shows
 // whether the message has arrived since then.
-function status({ me }, options, [messageId]) {
-  parseMessageId(messageId ?? '');
+function status(me, options, [messageId = '']) {
+  parseMessageId(messageId);
   const log = ownLog(me);
   const pattern = new RegExp(`^(?:Question|Message|Reply) ${messageId}(?: to \\S+)?\\n((?:  \\w+ +(?:Codex|Claude Code) [0-9a-f]{8}.*\\n?)+)`, 'm');
-  const list = (log ? matchingLines(log, [messageId]) : [])
-    .flatMap((line) => [...strings(JSON.parse(line))]).map((text) => pattern.exec(text.replaceAll('\\n', '\n'))?.[1]).find(Boolean);
+  const sent = log ? [...textsIn(matchingLines(log, [messageId]))] : [];
+  // Codex can store a command's output as JSON inside a string, with its line breaks escaped.
+  const list = sent.map(({ text }) => pattern.exec(text.replaceAll('\\n', '\n'))?.[1]).find(Boolean);
   if (!list) throw new Error(`This session has no record of sending ${messageId}.`);
   for (const [, state, name, id] of list.matchAll(/^  (\w+) +(Codex|Claude Code) ([0-9a-f]{8})/gm)) {
     const target = name === 'Codex' ? codexLog(id)?.path : claudeLog(id);
@@ -160,66 +176,89 @@ function status({ me }, options, [messageId]) {
     const now = arrived ? 'delivered' : state === 'unconfirmed' && lines.length ? 'held' : state;
     print(`  ${now.padEnd(11)}  ${name} ${id}${details[now] ? ` (${now === 'held' ? `${details.held}, or declined there` : details[now]})` : ''}`);
   }
-  for (const { id, kind, from, replyTo, text } of receivedMessages(log, me.id).values()) {
+  for (const { id, kind, from, replyTo, text } of received(log, me.id).values()) {
     if (replyTo === messageId) print(`${kind} ${id} from ${from}:\n${text}`);
   }
 }
 
-function title(self, { clear }, words) {
+function title({ id }, { clear }, words) {
   if (clear) {
-    clearTitle(self.id);
+    clearTitle(id);
     print('Title cleared.');
     return;
   }
   const text = words.join(' ').trim();
   if (!text) throw new Error('Use title TEXT or title --clear');
-  const saved = setTitle(self.id, text);
-  print(`Title set: ${saved}${saved.endsWith('…') ? ' (cut to 120 characters)' : ''}`);
+  print(`Title set: ${setTitle(id, text)}`);
 }
 
+function inbox(me) {
+  const log = ownLog(me);
+  print(questionList(log ? openQuestions(log, me.id) : []));
+}
+
+// Runs inside every resumed or compacted conversation, so a problem here must stay silent.
+async function showOpenQuestions() {
+  try {
+    let input = '';
+    for await (const chunk of process.stdin) input += chunk;
+    const { session_id: id, transcript_path: log } = JSON.parse(input);
+    process.stdout.write(questionList(openQuestions(log, id), { hook: true }));
+  } catch {
+    // Without a readable log there are no questions to show.
+  }
+}
+
+async function hooks(options, [action]) {
+  if (action === 'run') await showOpenQuestions();
+  else if (action === 'install' || action === 'remove') print(changeHooks(action, entry).join('\n'));
+  else throw new Error('Use hooks install or hooks remove');
+}
+
+async function doctor({ provider, codexSocket }) {
+  const { diagnose } = await import('./doctor.mjs');
+  const report = await diagnose({ provider, codexSocket });
+  print(JSON.stringify(report, null, 2));
+  process.exitCode = report.ok ? 0 : 1;
+}
+
+const flag = { type: 'boolean' };
 const commands = {
-  sessions: { run: listSessions, options: { all: { type: 'boolean' }, json: { type: 'boolean' } }, anywhere: true },
-  send: {
-    async run(roster, options, [session, ...words]) {
-      const text = messageText(words, 'send SESSION TEXT');
-      await deliver(roster, [findRecipient(roster, session)], { kind: 'Message', text });
-    },
-  },
-  broadcast: { run: broadcast, options: { wake: { type: 'boolean' } } },
-  reply: { run: reply },
+  sessions: { run: listSessions, options: { all: flag, json: flag }, roster: true, anywhere: true },
+  send: { run: send, options: { ask: flag }, roster: true },
+  broadcast: { run: broadcast, options: { ask: flag, wake: flag }, roster: true },
+  reply: { run: reply, options: { ask: flag }, roster: true },
+  inbox: { run: inbox },
   status: { run: status },
+  title: { run: title, options: { clear: flag } },
+  hooks: { run: (session, ...args) => hooks(...args), anywhere: true },
 };
 
 async function main([command, ...args]) {
-  if (!command || ['help', '--help', '-h'].includes(command)) return process.stdout.write(help);
+  if (!command || ['help', '--help', '-h'].includes(command)) return print(help);
   if (Object.hasOwn(retiredCommands, command)) return print(retiredCommands[command]);
   if (command === 'codex' || command === 'claude') {
     throw new Error(`The ${command} launcher is no longer needed. Open ${command} as usual. ${nothingToDo}`);
   }
   const definition = Object.hasOwn(commands, command) ? commands[command] : undefined;
-  if (!definition && !['title', 'doctor'].includes(command)) throw new Error(`Unknown command ${command}. Run session-messaging --help.`);
-  const retired = ['workspace', 'label', 'socket'];
-  const { values, positionals } = parseArgs({
+  if (!definition && command !== 'doctor') throw new Error(`Unknown command ${command}. Run session-messaging --help.`);
+  const retiredOptions = ['workspace', 'label', 'socket'];
+  const { values: { 'codex-socket': socket, ...values }, positionals } = parseArgs({
     args, allowPositionals: true, options: {
       provider: { type: 'string' }, 'codex-socket': { type: 'string' }, help: { type: 'boolean', short: 'h' },
-      ...Object.fromEntries(retired.map((name) => [name, { type: 'string' }])),
-      ...(command === 'title' ? { clear: { type: 'boolean' } } : definition?.options),
+      ...Object.fromEntries(retiredOptions.map((name) => [name, { type: 'string' }])), ...definition?.options,
     },
   });
-  if (values.help) return process.stdout.write(help);
-  for (const name of retired) if (values[name] !== undefined) process.stderr.write(`--${name} is no longer used. Sessions are grouped by project folder.\n`);
-  const codexSocket = values['codex-socket'] && resolve(values['codex-socket']);
-
-  if (command === 'doctor') {
-    const { diagnose } = await import('./doctor.mjs');
-    const report = await diagnose({ provider: values.provider, codexSocket });
-    print(JSON.stringify(report, null, 2));
-    process.exitCode = report.ok ? 0 : 1;
-    return;
+  if (values.help) return print(help);
+  for (const name of retiredOptions) {
+    if (values[name] !== undefined) process.stderr.write(`--${name} is no longer used. Sessions are grouped by project folder.\n`);
   }
+  const codexSocket = socket && resolve(socket);
+  if (command === 'doctor') return doctor({ provider: values.provider, codexSocket });
+
   const self = currentSession(values.provider);
-  if (!self && !definition?.anywhere) throw new Error(`Run ${command} from the shell tool of an open Codex or Claude Code session.`);
-  if (command === 'title') return title(self, values, positionals);
+  if (!self && !definition.anywhere) throw new Error(`Run ${command} from the shell tool of an open Codex or Claude Code session.`);
+  if (!definition.roster) return definition.run(self, values, positionals);
   const roster = await openRoster({ self, codexSocket });
   try {
     await definition.run(roster, values, positionals);

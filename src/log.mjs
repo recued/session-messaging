@@ -58,7 +58,19 @@ export function matchingLines(path, markers, from = 0) {
   }
 }
 
-export function* strings(value) {
+function* strings(value) {
   if (typeof value === 'string') yield value;
   else if (value && typeof value === 'object') for (const child of Object.values(value)) yield* strings(child);
+}
+
+export function* textsIn(lines) {
+  for (const line of lines) {
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue; // The client is still writing this line.
+    }
+    for (const text of strings(entry)) yield { text, at: Date.parse(entry.timestamp) };
+  }
 }

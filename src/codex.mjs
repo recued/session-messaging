@@ -62,7 +62,10 @@ async function connect(path) {
   return { request, close: () => ws.terminate() };
 }
 
-function sessionOf(thread) {
+function sessionOf({ status, value, reason }) {
+  if (status === 'rejected') throw reason;
+  const { thread } = value;
+  if (typeof thread?.cwd !== 'string') throw new Error('its record has no cwd');
   return {
     client: 'codex', clientName: 'Codex', id: thread.id, cwd: thread.cwd, name: thread.name ?? thread.preview,
     busy: thread.status?.type === 'active',
@@ -78,8 +81,17 @@ export async function codexSessions(socketPath) {
   try {
     connection = await connect(path);
     const { data } = await connection.request('thread/loaded/list', {});
-    const threads = await Promise.all(data.map((threadId) => connection.request('thread/read', { threadId }).then(({ thread }) => thread)));
-    return { sessions: threads.map(sessionOf), notes: [], connection };
+    const threads = await Promise.allSettled(data.map((threadId) => connection.request('thread/read', { threadId })));
+    const sessions = [];
+    const notes = [];
+    for (const [index, thread] of threads.entries()) {
+      try {
+        sessions.push(sessionOf(thread));
+      } catch (error) {
+        notes.push(`Codex thread ${data[index]} is not listed: ${error.message}.`);
+      }
+    }
+    return { sessions, notes, connection };
   } catch (error) {
     connection?.close();
     return { sessions: [], notes: [`Codex sessions are not listed: ${error.message}.`] };
@@ -100,7 +112,9 @@ export async function sendToCodex(connection, threadId, content) {
     const input = [{ type: 'text', text: content, text_elements: [] }];
     await connection.request('thread/queue/add', { threadId, clientUserMessageId: randomUUID(), input });
   } else {
-    await run('codex', ['queue', '--thread', threadId, '--message', content], { timeout: TIMEOUT_MS });
+    // The default error repeats the whole command, and with it the message.
+    await run('codex', ['queue', '--thread', threadId, '--message', content], { timeout: TIMEOUT_MS })
+      .catch(({ code, stderr }) => { throw new Error(stderr?.trim() || `codex queue failed (${code})`); });
   }
   return 'queued';
 }

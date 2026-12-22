@@ -7,7 +7,7 @@ import { projectFinder, settingsHome } from './projects.mjs';
 
 const MAX_TITLE_LENGTH = 120;
 const titleFile = (id) => join(settingsHome(), 'titles', id);
-const oneLine = (text) => text?.replace(/\s+/g, ' ').trim() || undefined;
+const oneLine = (text) => text?.replace(/[\s\p{Cc}]+/gu, ' ').trim() || undefined;
 
 function readTitle(id) {
   try {
@@ -18,10 +18,11 @@ function readTitle(id) {
 }
 
 export function setTitle(id, text) {
-  const title = cut(oneLine(text), MAX_TITLE_LENGTH);
+  const full = oneLine(text);
+  const title = cut(full, MAX_TITLE_LENGTH);
   mkdirSync(join(settingsHome(), 'titles'), { recursive: true, mode: 0o700 });
   writeFileSync(titleFile(id), title, { mode: 0o600 });
-  return title;
+  return title === full ? title : `${title} (cut to ${MAX_TITLE_LENGTH} characters)`;
 }
 
 export function clearTitle(id) {

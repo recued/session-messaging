@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import manifest from '../package.json' with { type: 'json' };
+import { codexHookTrust, hookStatus } from './hooks.mjs';
 import { currentSession, openRoster } from './roster.mjs';
 
 const run = promisify(execFile);
@@ -32,6 +33,11 @@ export async function diagnose({ provider, codexSocket }) {
   const [roster, codex, claude] = await Promise.all([
     openRoster({ self, codexSocket }), installedVersion('codex'), installedVersion('claude'),
   ]);
+  let codexHook = hookStatus('codex');
+  if (codexHook === 'installed' && roster.codex) {
+    const trust = await codexHookTrust(roster.codex).catch(() => undefined);
+    if (trust === 'untrusted' || trust === 'modified') codexHook = 'installed, but Codex waits for you to review it. Run /hooks in Codex.';
+  }
   roster.close();
   const session = sessionReport(self, roster, issue);
   const open = (client) => roster.sessions.filter((entry) => entry.client === client).length;
@@ -42,8 +48,8 @@ export async function diagnose({ provider, codexSocket }) {
     platform: process.platform,
     session,
     clients: {
-      codex: { version: codex, openSessions: open('codex') },
-      claude: { version: claude, openSessions: open('claude') },
+      codex: { version: codex, openSessions: open('codex'), hook: codexHook },
+      claude: { version: claude, openSessions: open('claude'), hook: hookStatus('claude') },
     },
     notes: roster.notes,
   };

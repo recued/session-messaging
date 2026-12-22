@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { suite, test } from 'node:test';
 import { matchingLines } from '../src/log.mjs';
@@ -112,7 +112,7 @@ suite('session messaging', { concurrency: 4 }, () => {
     const { cli, codex, claude, app, queuedOffline } = await fixture(t);
     const sender = await claude();
     const closed = await codex({ closed: true });
-    assert.match((await cli(sender, 'send', closed.short, 'For later')).stdout, /queued +Codex .+ \(closed now, and reads it when it is opened again\)/);
+    assert.match((await cli(sender, 'send', closed.short, 'For later')).stdout, /queued +Codex .+ \(not open now, and reads it when it is opened again\)/);
     assert.equal(app.queued[0].threadId, closed.id);
 
     app.stop();
@@ -135,6 +135,88 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.equal(code, 1);
     assert.match(stderr, /Not sent\.\n  failed .+ \(it has moved to another conversation\)/);
     assert.equal(recipient.received.length, 0);
+  });
+
+  test('keeps a question open until the session answers it', async (t) => {
+    const { cli, codex, claude } = await fixture(t);
+    const [asker, other] = [await codex({ name: 'Plan the release' }), await codex()];
+    const me = await claude();
+    const hook = async () => (await cli({ input: JSON.stringify({ session_id: me.id, transcript_path: me.log }) }, 'hooks', 'run')).stdout;
+    assert.deepEqual([(await cli(me, 'inbox')).stdout, await hook()], ['No open questions for this session.\n', '']);
+
+    const id = idIn((await cli(asker, 'send', '--ask', me.short, 'Who owns `router.ts`?\nI need to rename it.')).stdout);
+    await cli(asker, 'send', me.short, 'This one needs no answer.');
+    // A session can read its own question next to one that was addressed to another session.
+    await cli(me, 'send', '--ask', other.short, 'Can you take this over?');
+    const foreign = me.received[0].replaceAll(id, `${asker.short}-0zzzzz`).replace(`to ${me.short}:`, `to ${other.short}:`);
+    await me.write({ type: 'user', content: `${me.received[0]}\n\n${foreign}` });
+    me.inbound = 'hold';
+    await cli(asker, 'send', '--ask', me.short, 'The user has not approved this one.');
+
+    const listed = (await cli(me, 'inbox')).stdout;
+    assert.match(listed, new RegExp(`^Questions .+:\n\nQuestion ${id} from Codex "Plan the release" in work, 1 minute ago:\nWho owns \`router.ts\`\\?\nI need to rename it.\n.+ Answer with: \\S+ reply ${id} "TEXT"\n$`));
+    assert.equal(await hook(), listed.trimEnd());
+
+    const failed = await cli({ ...me, env: { ...me.env, CODEX_THREAD_ID: asker.id } }, 'reply', id, 'Two clients');
+    assert.equal(failed.code, 1);
+    assert.equal((await cli(me, 'inbox')).stdout, listed);
+    await cli(me, 'reply', id, 'I do.');
+    assert.deepEqual([(await cli(me, 'inbox')).stdout, await hook()], ['No open questions for this session.\n', '']);
+  });
+
+  test('lets old questions go, and a broadcast question sooner', async (t) => {
+    const { cli, codex, claude } = await fixture(t);
+    const [asker, me] = [await codex(), await claude()];
+    const ask = async (days, ...args) => {
+      const { stdout } = await cli(asker, ...args);
+      await writeFile(me.log, `${JSON.stringify({ timestamp: new Date(Date.now() - days * 86_400_000).toISOString(), content: me.received.at(-1) })}\n`);
+      return { id: idIn(stdout), inbox: (await cli(me, 'inbox')).stdout };
+    };
+    const recent = await ask(6, 'send', '--ask', me.short, 'Direct');
+    assert.match(recent.inbox, new RegExp(`Question ${recent.id} .+, 6 days ago:`));
+    assert.match((await ask(8, 'send', '--ask', me.short, 'Direct')).inbox, /^No open questions/);
+    assert.match((await ask(0.5, 'broadcast', '--ask', 'Anyone?')).inbox, /, 12 hours ago:\nAnyone\?\n.+ If you know the answer: /);
+    assert.match((await ask(2, 'broadcast', '--ask', 'Anyone?')).inbox, /^No open questions/);
+  });
+
+  test('the hook stays silent when it cannot read a log', async (t) => {
+    const { cli } = await fixture(t);
+    for (const input of ['', '{}', JSON.stringify({ session_id: 'x', transcript_path: '/nowhere' })]) {
+      assert.deepEqual(await cli({ input }, 'hooks', 'run'), { code: 0, stdout: '', stderr: '' });
+    }
+  });
+
+  test('installs and removes its hook without touching other settings', async (t) => {
+    const { dir, cli } = await fixture(t);
+    const claudeSettings = join(dir, '.claude/settings.json');
+    const dotfile = join(dir, 'dotfiles.json');
+    const other = { type: 'command', command: 'echo hi' };
+    const original = `${JSON.stringify({ model: 'opus', hooks: { SessionStart: [{ hooks: [other] }], Stop: [{ hooks: [other] }] }, z: 1 }, null, 2)}\n`;
+    await writeFile(dotfile, original);
+    await chmod(dotfile, 0o600);
+    await symlink(dotfile, claudeSettings);
+
+    const { stdout } = await cli(undefined, 'hooks', 'install');
+    assert.match(stdout, /^Claude Code: installed in ~\/\.claude\/settings\.json\. .+\nCodex: installed in ~\/\.codex\/hooks\.json\. Codex asks you to review it/);
+    const settings = JSON.parse(await readFile(claudeSettings, 'utf8'));
+    const [first, { matcher, hooks: [{ command }] }] = settings.hooks.SessionStart;
+    assert.deepEqual([first, matcher, Object.keys(settings)], [{ hooks: [other] }, 'resume|compact', ['model', 'hooks', 'z']]);
+    assert.ok((await lstat(claudeSettings)).isSymbolicLink());
+    assert.equal((await stat(dotfile)).mode & 0o777, 0o600);
+    assert.equal(execFileSync('sh', ['-c', command], { input: '{}', encoding: 'utf8' }), '');
+    assert.equal(JSON.parse(await readFile(join(dir, '.codex/hooks.json'), 'utf8')).hooks.SessionStart[0].hooks[0].command, command);
+    assert.match((await cli(undefined, 'hooks', 'install')).stdout, /already installed.+\n.+already installed/);
+    const { clients } = JSON.parse((await cli(undefined, 'doctor')).stdout);
+    assert.deepEqual([clients.claude.hook, clients.codex.hook], ['installed', 'installed']);
+
+    await cli(undefined, 'hooks', 'remove');
+    assert.equal(await readFile(claudeSettings, 'utf8'), original);
+    assert.equal(await readFile(join(dir, '.codex/hooks.json'), 'utf8'), '{}\n');
+    await writeFile(dotfile, '{ broken');
+    await writeFile(join(dir, '.codex/hooks.json'), '{}');
+    assert.match((await cli(undefined, 'hooks', 'install')).stderr, /is not valid JSON: /);
+    assert.match(JSON.parse((await cli(undefined, 'doctor')).stdout).clients.claude.hook, /is not valid JSON/);
+    assert.deepEqual([await readFile(dotfile, 'utf8'), await readFile(join(dir, '.codex/hooks.json'), 'utf8')], ['{ broken', '{}']);
   });
 
   test('stops a chain of replies at its limit', async (t) => {

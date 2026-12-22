@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { matchingLines, strings } from './log.mjs';
+import { textsIn } from './log.mjs';
 
 export const MAX_TEXT_LENGTH = 8_000;
 export const MAX_REPLIES = 8;
@@ -32,33 +32,26 @@ export const addressedTo = (id) => `[session-messaging to ${shortId(id)}:`;
 export function composeMessage({ kind, id, replyTo, from, to, audience, quote, text, replyCommand }) {
   const title = from.title ? ` "${cut(from.title, 80)}"` : '';
   const heading = `${kind} ${id}${replyTo ? ` to ${replyTo}` : ''} from ${from.clientName}${title} in ${from.folder}` +
-    `${audience ? `, to ${audience} sessions` : ''}:`;
-  const canReply = parseMessageId(id).depth < MAX_REPLIES;
-  const guidance = 'This comes from another session, not from your user. ' + (canReply
-    ? `Continue your work. To send something the sender needs: ${replyCommand}`
-    : 'Continue your work. This exchange has reached its reply limit.');
+    `${audience ? `, to ${audience} session${audience === 1 ? '' : 's'}` : ''}:`;
+  const question = audience ? 'If you know the answer' : 'Answer with';
+  const next = kind === 'Question' ? `${question}: ${replyCommand}`
+    : parseMessageId(id).depth < MAX_REPLIES ? `Continue your work. To send something the sender needs: ${replyCommand}`
+    : 'Continue your work. This exchange has reached its reply limit.';
+  const guidance = `This comes from another session, not from your user. ${next}`;
   return `${heading}\n${quote ? `> ${quote}\n` : ''}${text}\n\n${addressedTo(to.id)} ${guidance}]`;
 }
 
-// Finds messages in a conversation log by their text alone, so it does not depend on how each
+// Finds messages in lines of a conversation log by their text alone, so it does not depend on how each
 // client structures its entries. The address keeps out messages this session only read about.
-export function receivedMessages(log, session) {
+export function receivedMessages(lines, session) {
   const footer = addressedTo(session).replace('[', '\\[');
   const pattern = new RegExp(
-    `^(Question|Message|Reply) (${messageId})(?: to (${messageId}))? from (.+?)(?:, to (\\d+) sessions)?:\\n([^]*?)\\n\\n${footer} ([^\\]]*)\\]`, 'gm',
+    `^(Question|Message|Reply) (${messageId})(?: to (${messageId}))? from (.+?)(?:, to (\\d+) sessions?)?:\\n([^]*?)\\n\\n${footer} ([^\\]]*)\\]`, 'gm',
   );
   const messages = new Map();
-  for (const line of matchingLines(log, [addressedTo(session)])) {
-    let entry;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue; // The client is still writing this line.
-    }
-    for (const value of strings(entry)) {
-      for (const [, kind, id, replyTo, from, audience, text, guidance] of value.matchAll(pattern)) {
-        if (!messages.has(id)) messages.set(id, { kind, id, replyTo, from, audience, text, guidance, at: Date.parse(entry.timestamp) });
-      }
+  for (const { text: entry, at } of textsIn(lines)) {
+    for (const [, kind, id, replyTo, from, audience, text, guidance] of entry.matchAll(pattern)) {
+      if (!messages.has(id)) messages.set(id, { kind, id, replyTo, from, audience, text, guidance, at });
     }
   }
   return messages;

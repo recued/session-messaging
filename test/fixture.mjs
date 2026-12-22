@@ -114,11 +114,12 @@ export async function fixture(t) {
   function cli(session, ...args) {
     const env = { HOME: dir, FIXTURE: dir, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, ...session?.env };
     return new Promise((done) => {
-      execFile(process.execPath, [entry, ...args], { cwd, env, timeout: 15_000 }, async (error, stdout, stderr) => {
+      const child = execFile(process.execPath, [entry, ...args], { cwd, env, timeout: 15_000 }, async (error, stdout, stderr) => {
         // The clients add a command's output to the conversation log, where later commands look for it.
         if (session?.log && stdout) await appendFile(session.log, `${JSON.stringify({ type: 'tool_result', content: stdout })}\n`);
         done({ code: error ? error.code : 0, stdout, stderr });
       });
+      child.stdin.end(session?.input);
     });
   }
 

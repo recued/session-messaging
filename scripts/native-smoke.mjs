@@ -5,7 +5,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -16,7 +16,7 @@ const [cli] = process.argv.slice(2);
 assert.ok(cli, 'Run the native smoke test through npm run test:package -- --native');
 const run = promisify(execFile);
 const temp = await realpath(await mkdtemp('/tmp/sm-native-'));
-const appSocket = join(temp, 'codex.sock');
+let appSocket = join(temp, 'codex.sock');
 const codexHome = join(temp, 'codex');
 const claudeConfig = join(temp, 'claude');
 const baseEnv = {
@@ -154,7 +154,7 @@ try {
   ].join('\n'));
   await writeFile(join(claudeConfig, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true }));
 
-  start('codex', ['app-server', '--listen', `unix://${appSocket}`]);
+  let server = start('codex', ['app-server', '--listen', `unix://${appSocket}`]);
   codex = await connectCodex();
   const { thread } = await codex.request('thread/start', { cwd: temp });
   const codexEnv = { CODEX_THREAD_ID: thread.id };
@@ -188,7 +188,45 @@ try {
   assert.match(report, /^  delivered +Claude Code/);
   assert.ok(report.includes(answer));
 
-  console.log(`Real Codex and Claude Code sessions exchanged a message and its reply on ${process.platform}/${process.arch}`);
+  // A question comes back after either client compacts the conversation, until it is answered.
+  const heading = 'Questions from other sessions that this session has not answered:';
+  const claudeEnv = { CLAUDE_CODE_SESSION_ID: claudeId };
+  await command({}, 'hooks', 'install');
+  // The open Claude Code session watches its settings file and needs a moment to notice.
+  await delay(3_000);
+  await command(codexEnv, 'send', claudeId, 'Can the fixture be renamed?', '--ask');
+  await saw('claude', 'Can the fixture be renamed?');
+  tell('/compact');
+  tell('Continue after the compaction');
+  await saw('claude', 'Continue after the compaction');
+  const reminder = requests.claude.at(-1).split(heading)[1];
+  assert.match(reminder ?? 'Claude Code did not show the question again', /^\n\nQuestion .+ ago:\nCan the fixture be renamed\?\n/);
+  const [, open] = /reply (\S+)/.exec(reminder);
+  await command(claudeEnv, 'reply', open, 'Yes, rename it.');
+  await saw('codex', 'Yes, rename it.');
+
+  await command(claudeEnv, 'send', thread.id, 'Can the fixture move?', '--ask');
+  await saw('codex', 'Can the fixture move?');
+  const [hook] = (await codex.request('hooks/list', { cwds: [temp] })).data[0].hooks;
+  // A user does this in the review that Codex shows for a new hook.
+  await appendFile(join(codexHome, 'config.toml'), `[hooks.state.${JSON.stringify(hook.key)}]\ntrusted_hash = ${JSON.stringify(hook.currentHash)}\n`);
+  codex.close();
+  server.kill('SIGKILL');
+  await once(server, 'close');
+  appSocket = join(temp, 'codex-restarted.sock');
+  server = start('codex', ['app-server', '--listen', `unix://${appSocket}`]);
+  codex = await connectCodex();
+  await codex.request('thread/resume', { threadId: thread.id });
+  for (const [moment, before] of [['restart', () => {}], ['compaction', () => codex.request('thread/compact/start', { threadId: thread.id })]]) {
+    const { length } = requests.codex;
+    await before();
+    if (moment === 'compaction') await waitFor(() => requests.codex.length > length, 'Codex to compact the conversation').then(() => delay(500));
+    await prompt(`Continue after the ${moment}`);
+    await saw('codex', `Continue after the ${moment}`);
+    assert.match(requests.codex.at(-1).split(heading).at(-1).slice(0, 200), /^\n\nQuestion .+ ago:\nCan the fixture move\?\n/, `Codex did not show the question again after the ${moment}`);
+  }
+
+  console.log(`Real Codex and Claude Code sessions exchanged messages, replies, and open questions on ${process.platform}/${process.arch}`);
 } catch (error) {
   process.stderr.write(logs.join('').slice(-6_000));
   throw error;
