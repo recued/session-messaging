@@ -49,14 +49,17 @@ async function fileAt(typed, project) {
   return fileMatcher(path, root);
 }
 
+// The user's Git settings can add signatures to the output and escape accents in file names.
+const show = (folder, ...args) => git(folder, '-c', 'core.quotePath=false', 'show', '--no-show-signature', ...args);
+
 // A commit command has the message in it. If no session has that, the files of the commit are a hint.
 async function commitAt(revision, folders) {
   for (const folder of folders) {
-    const details = await git(folder, 'show', '--no-patch', '--format=%h%n%at%n%ct%n%s', `${revision}^{commit}`, '--').catch(() => undefined);
+    const details = await show(folder, '--no-patch', '--format=%h%n%at%n%ct%n%s', `${revision}^{commit}`, '--').catch(() => undefined);
     if (!details) continue;
     const [id, authored, committed, subject = ''] = details.split('\n');
     const root = real(await git(folder, 'rev-parse', '--show-toplevel'));
-    const changed = (await git(root, 'show', '--name-only', '--format=', '-m', '--first-parent', id)).split('\n').filter(Boolean);
+    const changed = (await show(root, '--name-only', '--format=', '-m', '--first-parent', id)).split('\n').filter(Boolean);
     const files = changed.slice(0, MAX_FILES).map((file) => fileMatcher(join(root, file), root));
     // A shell command can write quotes in another way, so look for the longest part without them.
     const message = subject.split(/["'`\\$]/).sort((a, b) => b.length - a.length)[0].trim();

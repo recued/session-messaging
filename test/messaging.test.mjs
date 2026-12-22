@@ -232,11 +232,11 @@ suite('session messaging', { concurrency: 4 }, () => {
     const git = gitIn(cwd);
     git('init');
     await mkdir(join(cwd, 'src'));
-    await writeFile(join(cwd, 'src/router.ts'), '');
+    await writeFile(join(cwd, 'src/café.ts'), '');
     git('add', '.');
     git('commit', '--date', hoursAgo(48), '-m', 'Fix "router" tests');
     const [me, user] = [await codex(), await codex()];
-    await user.write(codexCall(1, 'text(await tools.exec_command({cmd:"echo Fix && echo tests >> src/router.ts"}))'));
+    await user.write(codexCall(1, 'text(await tools.exec_command({cmd:"echo Fix && echo tests >> src/café.ts"}))'));
     // Without the commit command in any log, the files of the commit are the best hint.
     assert.match((await cli(me, 'who', 'HEAD')).stdout, new RegExp(`^${user.short}  Codex        \\(no title\\)  used its files 1 hour ago\\nAsk`));
 
