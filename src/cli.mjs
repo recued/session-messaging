@@ -35,8 +35,8 @@ sessions   Lists the open sessions in this project. --all adds the other project
 send       SESSION is an ID from the list. A closed Codex session also works.
 broadcast  Reaches the busy sessions in this project. --wake adds the idle ones.
 --ask      Marks the message as a question. It stays in the recipient's inbox until answered.
-TEXT       Put it in single quotes, or use - to read it from standard input. In double quotes,
-           the shell runs what is between backticks.
+TEXT       Put it in single quotes. Double quotes also work for text without backticks and dollar
+           signs, which the shell would replace. Use - to read it from standard input.
 inbox      Lists the questions this session has not answered.
 status     Shows whether each recipient has the message, and the replies to it.
 hooks      Shows open questions again when a session resumes or its client compacts it.

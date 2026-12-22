@@ -32,7 +32,9 @@ prefix_rule(pattern = ["session-messaging"], decision = "allow")
 }
 ```
 
-These rules match the command name. They do not match a source checkout that is run by its path.
+With its sandbox on, Claude Code can keep a message with backticks inside the sandbox. Claude can then retry the command outside it, and the permission rule covers that retry.
+
+The rules of both clients match a plain `session-messaging` command. They do not match a pipe, a redirection, or a source checkout that is run by its path. The Codex rule also does not match text with an escaped apostrophe, such as `'don'\''t'`.
 
 ## Find sessions
 
@@ -59,13 +61,13 @@ Run these commands from the shell tool of an open session.
 | `reply MESSAGE_ID 'TEXT'` | Writes to the session that sent the message, and quotes it. |
 | `status MESSAGE_ID` | Checks again whether each recipient has your message, and prints the replies. |
 
-Put the text in single quotes. In double quotes, the shell runs what is between backticks and replaces words that start with `$`. For longer text, `-` reads the message from standard input:
+Put the text in single quotes. In double quotes, the shell runs what is between backticks and replaces words that start with `$`. Text with neither of those can go in double quotes, which is easier if it has an apostrophe. For longer text, `-` reads the message from standard input:
 
 ```sh
 session-messaging send 3f2a9c1b - < notes.md
 ```
 
-The sandbox rules above do not cover a redirection, so in a sandbox you have to approve that command.
+The [permission settings](#permissions-and-sandboxes) do not cover a redirection, so expect the client to ask before it runs that command.
 
 A message wakes an idle session, which then reads its whole conversation again. `broadcast` therefore skips idle sessions and names them. Use `send` to reach one of them, or `--wake` to include them all.
 
