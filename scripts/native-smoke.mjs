@@ -150,7 +150,9 @@ try {
   await writeFile(join(codexHome, 'config.toml'), [
     'model = "gpt-5-mini"', 'model_provider = "fixture"', 'approval_policy = "never"',
     'sandbox_mode = "danger-full-access"', 'check_for_update_on_startup = false',
-    '[model_providers.fixture]', 'name = "Fixture"', `base_url = "${base}/v1"`, 'wire_api = "responses"', '',
+    '[model_providers.fixture]', 'name = "Fixture"', `base_url = "${base}/v1"`, 'wire_api = "responses"',
+    // Codex would download its plugin catalog in the background, and that can outlive this test.
+    '[features]', 'plugins = false', '',
   ].join('\n'));
   await writeFile(join(claudeConfig, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true }));
 
