@@ -6,7 +6,7 @@
 
 ## 0.4.0
 
-Agents asked every session because they could not see which one to ask. `who` finds the one that worked on a file, a commit, or a topic.
+The list of sessions does not show which one to ask. `who` finds the one that worked on a file, a commit, or a topic.
 
 ### Before you update
 
