@@ -2,41 +2,36 @@
   "name": "session-messaging",
   "version": "0.2.0-beta.1",
   "type": "module",
-  "description": "Local workspace messaging for Codex and Claude Code sessions",
+  "description": "Messages between open Codex and Claude Code sessions on one computer",
   "author": "Session Messaging contributors",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/recued/session-messaging.git"
   },
-  "keywords": [
-    "codex",
-    "claude-code",
-    "agent-coordination",
-    "mcp"
-  ],
   "bin": {
     "session-messaging": "src/cli.mjs"
   },
   "files": [
     "src/",
-    ".claude-plugin/",
-    ".mcp.json",
-    "hooks/",
     "docs/",
     "CONTRIBUTING.md",
     "CHANGELOG.md",
     "SECURITY.md"
   ],
   "scripts": {
-    "test": "node --test",
+    "test": "node --test \"test/*.test.mjs\"",
     "test:package": "node scripts/check-package.mjs"
   },
   "engines": {
     "node": ">=24"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
     "ws": "8.23.1"
-  }
+  },
+  "keywords": [
+    "codex",
+    "claude-code",
+    "agent-coordination"
+  ]
 }

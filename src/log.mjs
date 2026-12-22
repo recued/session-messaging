@@ -1,0 +1,64 @@
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+
+const CHUNK_BYTES = 8 << 20;
+const BLOCK_BYTES = 64 << 10;
+const NEWLINE = 10;
+
+function lineStart(fd, position) {
+  const block = Buffer.allocUnsafe(BLOCK_BYTES);
+  for (let end = position; end > 0; end -= BLOCK_BYTES) {
+    const start = Math.max(0, end - BLOCK_BYTES);
+    const length = readSync(fd, block, 0, end - start, start);
+    const newline = block.subarray(0, length).lastIndexOf(NEWLINE);
+    if (newline !== -1) return start + newline + 1;
+  }
+  return 0;
+}
+
+function lineEnd(fd, position, size) {
+  const block = Buffer.allocUnsafe(BLOCK_BYTES);
+  for (let start = position; start < size; start += BLOCK_BYTES) {
+    const length = readSync(fd, block, 0, BLOCK_BYTES, start);
+    const newline = block.subarray(0, length).indexOf(NEWLINE);
+    if (newline !== -1) return start + newline;
+  }
+  return size;
+}
+
+// Returns the lines of a client's conversation log that contain any of the markers. A log can
+// pass 1 GB, so this searches the raw bytes and decodes only the lines that match.
+export function matchingLines(path, markers, from = 0) {
+  const needles = markers.map((marker) => Buffer.from(marker));
+  const overlap = Math.max(...needles.map(({ length }) => length)) - 1;
+  const fd = openSync(path, 'r');
+  try {
+    const { size } = fstatSync(fd);
+    const chunk = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, Math.max(size - from, overlap + 1)));
+    const hits = [];
+    for (let start = from; start < size; start += chunk.length - overlap) {
+      const view = chunk.subarray(0, readSync(fd, chunk, 0, chunk.length, start));
+      for (const needle of needles) {
+        for (let at = view.indexOf(needle); at !== -1; at = view.indexOf(needle, at + 1)) hits.push(start + at);
+      }
+    }
+
+    const lines = [];
+    let end = 0;
+    for (const hit of hits.sort((a, b) => a - b)) {
+      if (hit < end) continue;
+      const start = lineStart(fd, hit);
+      end = lineEnd(fd, hit, size);
+      const line = Buffer.allocUnsafe(end - start);
+      readSync(fd, line, 0, line.length, start);
+      lines.push(line.toString('utf8'));
+    }
+    return lines;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function* strings(value) {
+  if (typeof value === 'string') yield value;
+  else if (value && typeof value === 'object') for (const child of Object.values(value)) yield* strings(child);
+}

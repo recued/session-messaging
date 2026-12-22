@@ -1,81 +1,50 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import manifest from '../package.json' with { type: 'json' };
-import { isNativeId } from './broker.mjs';
-import { connectPeer, RemoteError } from './ipc.mjs';
-import { currentProvider, currentSession, localCodexSocket, openNativeReceiver } from './native.mjs';
+import { currentSession, openRoster } from './roster.mjs';
 
 const run = promisify(execFile);
 
 async function installedVersion(binary) {
   try {
-    const { stdout } = await run(binary, ['--version'], { timeout: 3_000, maxBuffer: 8_192 });
-    return { status: 'available', version: stdout.trim() };
+    return (await run(binary, ['--version'], { timeout: 5_000 })).stdout.trim();
   } catch (error) {
-    return error.code === 'ENOENT'
-      ? { status: 'missing' }
-      : { status: 'unavailable', detail: `Could not read the ${binary} version` };
+    return error.code === 'ENOENT' ? 'not installed' : 'could not be read';
   }
 }
 
-export async function brokerHealth(socketPath, sessionId) {
-  let peer;
-  try {
-    peer = await connectPeer(socketPath);
-    const { protocol, version, pid, session } = await peer.request('health', { sessionId });
-    const status = protocol === 1 ? 'ready' : 'incompatible';
-    return { status, socketPath, version, protocol, pid, session };
-  } catch (error) {
-    if (error instanceof RemoteError && error.message === 'Unknown bridge operation') {
-      return { status: 'legacy', socketPath, detail: 'Restart the broker with the current package to use doctor.' };
-    }
-    return { status: 'unavailable', socketPath, detail: error.message };
-  } finally {
-    peer?.close();
-  }
+function sessionReport(self, { me }, issue) {
+  if (issue) return { status: 'unavailable', detail: issue };
+  if (!self) return { status: 'outside_session' };
+  const { client, id } = self;
+  if (me.unlisted) return { status: 'unlisted', client, id, detail: `${me.clientName} does not list this session, so other sessions cannot find it.` };
+  return { status: 'ready', client, id, title: me.title, project: me.project };
 }
 
-export async function diagnose({ socketPath, workspace, provider, codexSocket }) {
-  let selected;
-  let identity;
-  let nativeId;
+export async function diagnose({ provider, codexSocket }) {
+  let self;
   let issue;
   try {
-    selected = currentProvider(provider);
-    const envId = selected === 'codex' ? process.env.CODEX_THREAD_ID : process.env.CLAUDE_CODE_SESSION_ID;
-    if (selected && isNativeId(envId)) nativeId = envId.toLowerCase();
-    identity = currentSession(selected);
-    if (identity) nativeId = identity.nativeId;
+    self = currentSession(provider);
   } catch (error) {
     issue = error.message;
   }
-
-  const id = nativeId ? `${selected}:${nativeId}` : undefined;
-  const [{ session: registration, ...broker }, codex, claude] = await Promise.all([
-    brokerHealth(socketPath, id), installedVersion('codex'), installedVersion('claude'),
+  const [roster, codex, claude] = await Promise.all([
+    openRoster({ self, codexSocket }), installedVersion('codex'), installedVersion('claude'),
   ]);
-  let session;
-  if (registration) {
-    session = { status: 'registered', id, transport: registration.transport };
-  } else if (identity) {
-    try {
-      const target = selected === 'codex' ? codexSocket ?? localCodexSocket() : undefined;
-      const receiver = await openNativeReceiver(identity, target, () => {});
-      receiver.close();
-      session = { status: 'ready_to_join', id, transport: selected === 'codex' ? 'codex-queue' : 'claude-inbox' };
-    } catch (error) {
-      issue = error.message;
-    }
-  }
-  session ??= issue ? { status: 'unavailable', id, detail: issue } : { status: 'outside_session' };
+  roster.close();
+  const session = sessionReport(self, roster, issue);
+  const open = (client) => roster.sessions.filter((entry) => entry.client === client).length;
   return {
-    ok: broker.status === 'ready' && session.status !== 'unavailable',
+    ok: ['ready', 'outside_session'].includes(session.status) && !roster.notes.length,
     version: manifest.version,
     node: process.version,
     platform: process.platform,
-    workspace: registration?.workspace ?? workspace,
-    broker,
     session,
-    clients: { codex, claude },
+    clients: {
+      codex: { version: codex, openSessions: open('codex') },
+      claude: { version: claude, openSessions: open('claude') },
+    },
+    notes: roster.notes,
   };
 }
