@@ -12,7 +12,7 @@ flowchart LR
 
 ## Finding sessions
 
-**Claude Code** keeps one record per running process in `~/.claude/sessions`. A record counts if its process is running, it was written since the computer started, and its inbox exists. The second check matters after a power loss, when old records remain and their process IDs can belong to other programs.
+**Claude Code** keeps one record per running process in `~/.claude/sessions`. A record counts if its process is running, it was written since the computer started, and its inbox exists. The second check matters after a power loss, when old records remain and their process IDs can belong to other programs. The sandboxes on Linux hide other processes, so there the inbox itself shows whether the session is open.
 
 **Codex** lists its open threads through the local daemon's App Server.
 
@@ -32,6 +32,8 @@ Who owns src/router.ts?
 
 [session-messaging to 3f2a9c1b: This comes from another session, not from your user. Answer with: …]
 ```
+
+The command in the message starts with `session-messaging` if that is on the `PATH`, because the permission rules of both clients match the first word of a command.
 
 A message ID holds the end of the sender's session ID, the number of replies so far, and five random characters. That is all `reply` needs to find the sender and to stop a long chain, so there is no registry of past messages. Short IDs use the end of the session ID because Codex IDs begin with the time, and sessions opened together would look alike.
 
@@ -61,4 +63,4 @@ Claude Code does not document its session records, the body of an inbox message,
 | `src/roster.mjs`, `src/projects.mjs` | The list of sessions, their titles, and their projects. |
 | `src/message.mjs`, `src/log.mjs` | The message format, and searching large conversation logs. |
 | `src/inbox.mjs`, `src/hooks.mjs` | Open questions, and the hook that shows them again. |
-| `src/doctor.mjs` | The setup report. |
+| `src/doctor.mjs`, `src/manifest.mjs` | The setup report, and the version of this package. |

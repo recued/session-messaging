@@ -2,7 +2,7 @@
 
 ## Development
 
-Use Node.js 24 or newer on macOS or Linux. From the project root, install the locked dependencies and run the tests.
+Use Node.js 22 or newer on macOS or Linux. From the project root, install the locked dependencies and run the tests.
 
 ```sh
 npm ci

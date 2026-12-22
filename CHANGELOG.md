@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0-beta.1
+## 0.3.0
 
 Sessions no longer connect to a broker, so nothing has to be started or joined again after a computer restart.
 
@@ -8,6 +8,7 @@ Sessions no longer connect to a broker, so nothing has to be started or joined a
 
 - `serve`, `join`, and `leave` do nothing any more. Stop a broker that is still running.
 - The `codex` and `claude` launchers, the MCP tools, and the Claude Code plugin are removed. Open the clients as usual and use the shell commands.
+- Codex 0.157.0 and Claude Code 2.1.248 are the oldest versions that work.
 - Every open session can receive messages, including sessions that never joined. In Claude Code, set `crossSessionInbound` to `refuse` to turn this off.
 - `broadcast` skips idle sessions and names them. Add `--wake` to include them.
 - Commands print text. Use `sessions --json` for JSON.
@@ -18,12 +19,16 @@ Sessions no longer connect to a broker, so nothing has to be started or joined a
 
 - List every open Codex and Claude Code session with its state, folder, and title.
 - Report whether Claude Code delivered a message or holds it for approval. It used to be `unknown`.
-- Deliver to closed Codex threads, which read the message when they are opened again.
+- Deliver to closed Codex sessions, which read the message when they are opened again.
 - Add `--ask` and `inbox` for questions that stay open until they are answered.
 - Add `hooks install`, which shows open questions again after a compaction or a restart.
 - Quote the original message in a reply.
 - Accept short session IDs.
+- Accept text that starts with a dash, and read text from standard input with `-`.
 - Cut a title that is longer than 120 characters. It used to fail.
+- Say when the sandbox of a client blocks a command, and [document the settings](docs/usage.md#permissions-and-sandboxes) that allow it.
+- Run on Node.js 22 and newer. It used to need 24.
+- Check the package against the newest Codex and Claude Code versions twice a week.
 
 ## 0.2.0-beta.1
 

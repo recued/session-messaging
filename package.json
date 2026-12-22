@@ -1,10 +1,12 @@
 {
   "name": "session-messaging",
-  "version": "0.3.0-beta.1",
+  "version": "0.3.0",
   "type": "module",
   "description": "Messages between open Codex and Claude Code sessions on one computer",
   "author": "Session Messaging contributors",
   "license": "MIT",
+  "homepage": "https://github.com/recued/session-messaging#readme",
+  "bugs": "https://github.com/recued/session-messaging/issues",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/recued/session-messaging.git"
@@ -24,14 +26,21 @@
     "test:package": "node scripts/check-package.mjs"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=22"
   },
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "dependencies": {
     "ws": "8.23.1"
   },
   "keywords": [
     "codex",
     "claude-code",
-    "agent-coordination"
+    "coding-agents",
+    "agent-communication",
+    "multi-agent",
+    "cli"
   ]
 }

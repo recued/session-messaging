@@ -14,10 +14,15 @@ See what each session is working on, ask the project who owns a file, or write t
 
 ## Set up
 
-Use Node.js 24 or newer on macOS or Linux with [Codex, Claude Code, or both](docs/usage.md#requirements). From the project folder, install the command and list your open sessions.
+You need Node.js 22 or newer on macOS or Linux, and [a recent version of Codex, Claude Code, or both](docs/usage.md#requirements).
 
 ```sh
-npm install --global .
+npm install --global session-messaging
+```
+
+Open a few sessions as usual, and list them from the project folder:
+
+```sh
 session-messaging sessions
 ```
 
@@ -25,10 +30,8 @@ session-messaging sessions
 ~/dev/shop: 3 open sessions
 3f2a9c1b  Claude Code  busy  shop/web  Router implementation
 77d0e4aa  Claude Code  idle  shop      Release notes
-e2fe8d97  Codex        busy  shop      Plan the release (this session)
+e2fe8d97  Codex        busy  shop      Plan the release
 ```
-
-To run it from source instead, use `npm ci` and `./src/cli.mjs`.
 
 Your agents run the same command from their shell tool. Tell them about it once in `AGENTS.md` or `CLAUDE.md`:
 
@@ -36,17 +39,19 @@ Your agents run the same command from their shell tool. Tell them about it once 
 To see or message the other open sessions in this project, run session-messaging --help.
 ```
 
+The first time, Codex and Claude Code ask whether they may run it. [How to allow it for good](docs/usage.md#permissions-and-sandboxes)
+
 ## Commands
 
 | What you need | Command |
 | --- | --- |
 | See who is working on what | `sessions` |
-| Write to one session | `send SESSION "TEXT"` |
-| Write to every busy session in the project | `broadcast "TEXT"` |
-| Ask something that stays open until it is answered | `send SESSION "TEXT" --ask` |
-| Answer a message | `reply MESSAGE_ID "TEXT"` |
+| Write to one session | `send SESSION 'TEXT'` |
+| Write to every busy session in the project | `broadcast 'TEXT'` |
+| Ask something that stays open until it is answered | `send SESSION 'TEXT' --ask` |
+| Answer a message | `reply MESSAGE_ID 'TEXT'` |
 | See the questions waiting for this session | `inbox` |
-| Say what this session is working on | `title "TEXT"` |
+| Say what this session is working on | `title 'TEXT'` |
 
 Every message names its sender and includes the command that answers it.
 
@@ -54,12 +59,13 @@ Every message names its sender and includes the command that answers it.
 
 - **Claude Code can hold a message for your approval.** It does this when the receiving session bypasses permission prompts. The sender sees `held`. [How to change it](docs/usage.md#approval-in-claude-code)
 - **A compaction or a restart can make a session forget a question.** `session-messaging hooks install` shows open questions again. [How the hook works](docs/usage.md#questions)
-- **Messages are not saved by this tool.** They live in the conversation logs that Codex and Claude Code keep anyway.
+- **Messages stay on your computer.** This tool has no server and does not save them. They live in the conversation logs that Codex and Claude Code keep anyway.
 
 ## Documentation
 
 - [Usage and troubleshooting](docs/usage.md)
 - [Architecture](docs/architecture.md)
+- [Security](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

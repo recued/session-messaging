@@ -2,16 +2,37 @@
 
 ## Requirements
 
-Use Node.js 24 or newer on macOS or Linux. Git is optional and lets linked worktrees share a project.
+Use Node.js 22 or newer on macOS or Linux. Git is optional and lets linked worktrees share a project.
 
-| Client | Which sessions are listed |
-| --- | --- |
-| Claude Code | Every open session with a peer inbox. `/status` shows a session's peer address. |
-| Codex | Every thread that is open on the local Codex daemon. `codex app-server daemon version` shows whether it is running. For another local App Server, pass `--codex-socket PATH`. |
+| Client | Version | Which sessions are listed |
+| --- | --- | --- |
+| Claude Code | 2.1.248 or newer | Every open session with a peer inbox. `/status` shows a session's peer address. |
+| Codex | 0.157.0 or newer | Every session on the local Codex daemon, which the Codex CLI starts by itself. For another local App Server, pass `--codex-socket PATH`. |
 
-Scripted runs, such as `claude -p` and `codex exec`, are left out of the list and of broadcasts. The package checks use Codex CLI 0.177.4 and Claude Code 2.1.355.
+Scripted runs, such as `claude -p` and `codex exec`, are left out of the list and of broadcasts. All sessions have to run on the same computer and under the same user account. A container counts as another computer.
 
 If your clients use other folders than `~/.codex` and `~/.claude`, set `CODEX_HOME` and `CLAUDE_CONFIG_DIR` for this command too.
+
+## Permissions and sandboxes
+
+An agent runs `session-messaging` through its shell tool, so the client's permissions apply. These settings let your sessions message each other without asking you each time.
+
+**Codex** blocks local connections in its sandbox and asks before it runs a command outside it. If it offers **Yes, and don't ask again for commands that start with `session-messaging`**, choose that. To allow it ahead of time, add this line to `~/.codex/rules/default.rules` and restart Codex. [Codex rules](https://learn.chatgpt.com/docs/agent-configuration/rules)
+
+```python
+prefix_rule(pattern = ["session-messaging"], decision = "allow")
+```
+
+**Claude Code** needs a permission rule in `~/.claude/settings.json`. The `sandbox` part only matters if you turned the sandbox on. [Claude Code permissions](https://code.claude.com/docs/en/permissions)
+
+```json
+{
+  "permissions": { "allow": ["Bash(session-messaging *)"] },
+  "sandbox": { "excludedCommands": ["session-messaging *"] }
+}
+```
+
+These rules match the command name. They do not match a source checkout that is run by its path.
 
 ## Find sessions
 
@@ -25,7 +46,7 @@ A session is busy while it works on a turn. An idle session may still have a com
 { "projects": ["~/dev/shop-workspace"] }
 ```
 
-**Titles.** The list shows the name that the client gave the session. `title "Reviewing the pagination API"` replaces it with your own, up to 120 characters. `title --clear` returns to the client's name.
+**Titles.** The list shows the name that the client gave the session. `title 'Reviewing the pagination API'` replaces it with your own, up to 120 characters. `title --clear` returns to the client's name.
 
 ## Send messages
 
@@ -33,21 +54,29 @@ Run these commands from the shell tool of an open session.
 
 | Command | What it does |
 | --- | --- |
-| `send SESSION "TEXT"` | Writes to one session in any project. Use an ID from `sessions`. |
-| `broadcast "TEXT"` | Writes to the busy sessions in this project. |
-| `reply MESSAGE_ID "TEXT"` | Writes to the session that sent the message, and quotes it. |
+| `send SESSION 'TEXT'` | Writes to one session in any project. Use an ID from `sessions`. |
+| `broadcast 'TEXT'` | Writes to the busy sessions in this project. |
+| `reply MESSAGE_ID 'TEXT'` | Writes to the session that sent the message, and quotes it. |
 | `status MESSAGE_ID` | Checks again whether each recipient has your message, and prints the replies. |
+
+Put the text in single quotes. In double quotes, the shell runs what is between backticks and replaces words that start with `$`. For longer text, `-` reads the message from standard input:
+
+```sh
+session-messaging send 3f2a9c1b - < notes.md
+```
+
+The sandbox rules above do not cover a redirection, so in a sandbox you have to approve that command.
 
 A message wakes an idle session, which then reads its whole conversation again. `broadcast` therefore skips idle sessions and names them. Use `send` to reach one of them, or `--wake` to include them all.
 
-A closed Codex thread can receive messages. Codex keeps them and the thread reads them when it is opened again. A closed Claude Code session cannot, so `send` fails and says so.
+A closed Codex session can receive messages. Codex keeps them, and the session reads them when it is opened again. A closed Claude Code session cannot, so `send` fails and says so.
 
 ### Delivery states
 
 | State | Meaning |
 | --- | --- |
 | `delivered` | The message is in the recipient's conversation. |
-| `queued` | Codex has the message and gives it to the thread after its current turn, or when it is opened again. |
+| `queued` | Codex has the message and gives it to the session after its current turn, or when it is opened again. |
 | `held` | Claude Code is waiting for the user to approve the message in that session. |
 | `unconfirmed` | Claude Code took the message, but the session's log does not show it. The session may refuse messages. |
 | `failed` | The message was not sent. The reason follows. |
@@ -77,9 +106,9 @@ session-messaging hooks install
 It adds one `SessionStart` hook to `~/.claude/settings.json` and `~/.codex/hooks.json` and leaves your other settings alone.
 
 - **Claude Code** uses it in open sessions from their next compaction.
-- **Codex** asks you to review the hook when it starts next. It runs in threads that you open after trusting it.
+- **Codex** asks you to review the hook when it starts next. It runs in sessions that you open after trusting it.
 
-`hooks remove` takes it out again. Run `hooks install` again if you move this package or remove the Node.js version you installed it with. `doctor` tells you if the hook no longer works.
+`hooks remove` takes it out again. Without the package, the hook does nothing. Run `hooks install` again if you move this package or remove the Node.js version you installed it with. `doctor` tells you if the hook no longer works.
 
 ## Check a setup with doctor
 
@@ -89,15 +118,29 @@ It adds one `SessionStart` hook to `~/.claude/settings.json` and `~/.codex/hooks
 
 | Symptom | Check |
 | --- | --- |
-| Codex sessions are missing. | Run `codex app-server daemon version`. A thread on another App Server needs `--codex-socket PATH`. |
-| A Claude Code session is missing. | Check its peer address in `/status`, then run `doctor`. |
-| Nothing is found, or a connection is blocked, inside Codex. | The Codex sandbox blocks local sockets. Let the command run outside the sandbox. |
+| Codex sessions are missing. | Update Codex, then see whether `codex app-server daemon version` shows a running daemon. Sessions that run on another App Server need `--codex-socket PATH`. |
+| A Claude Code session is missing. | Update Claude Code and reopen the session. `/status` shows its peer address, or why it has none. |
+| The sandbox blocks the connection. | See [permissions and sandboxes](#permissions-and-sandboxes). |
+| The client asks every time. | See [permissions and sandboxes](#permissions-and-sandboxes). |
 | A message stays `held`. | Approve it in the receiving session, or see [approval in Claude Code](#approval-in-claude-code). |
 | The command asks for `--provider`. | The shell has the environment of both clients, for example because one started the other. Pass `--provider codex` or `--provider claude`. |
 
 ## Limits
 
 A message can have 8,000 characters. An exchange can have 8 replies, which stops two agents from answering each other forever. Use `send` for a new topic.
+
+## Update or uninstall
+
+`npm install --global session-messaging@latest` updates the command. The hook keeps working.
+
+To uninstall, remove the hook first:
+
+```sh
+session-messaging hooks remove
+npm uninstall --global session-messaging
+```
+
+Your titles and `config.json` stay in `~/.session-messaging`. You can delete that folder.
 
 ## Moving from 0.2
 
