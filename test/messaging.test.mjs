@@ -358,7 +358,7 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.equal(execFileSync('sh', ['-c', command], { input: '{}', encoding: 'utf8' }), '');
     // npm cannot remove the hook together with the package, so it has to end quietly without it.
     const orphan = command.replaceAll('/src/cli.mjs', '/uninstalled/cli.mjs');
-    assert.equal(execFileSync('sh', ['-c', `${orphan} 2>&1`], { input: '{}', encoding: 'utf8' }), '');
+    assert.equal(execFileSync('sh', ['-c', `${orphan} 2>&1`], { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' }), '');
     assert.equal(JSON.parse(await readFile(join(dir, '.codex/hooks.json'), 'utf8')).hooks.SessionStart[0].hooks[0].command, command);
     assert.match((await cli(undefined, 'hooks', 'install')).stdout, /already installed.+\n.+already installed/);
     const { clients } = JSON.parse((await cli(undefined, 'doctor')).stdout);
