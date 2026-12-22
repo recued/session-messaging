@@ -216,6 +216,10 @@ suite('session messaging', { concurrency: 4 }, () => {
       `${reader.short}  Claude Code  (no title)             read it 2 days ago`,
     ]);
     assert.match(stdout, new RegExp(`\\nAsk with: \\S+ send ${editor.short} 'TEXT' --ask\\n$`));
+    // Agents add a line number, and name a file from the top of the repository in a folder below it.
+    await mkdir(join(cwd, 'packages/api/src'), { recursive: true });
+    await writeFile(join(cwd, file), '');
+    assert.equal((await cli({ ...me, cwd: join(cwd, 'packages') }, 'who', `${file}:42`)).stdout, stdout);
     await mkdir(join(cwd, 'packages/web'), { recursive: true });
     assert.match((await cli(me, 'who', 'packages/web')).stdout, new RegExp(`^${bystander.short}  Claude Code  \\(no title\\)  used it 1 minute ago\\nAsk`));
     assert.match((await cli(me, 'who', '.')).stderr, /~\/work is a whole project\. Name a file or a folder in it/);
@@ -249,7 +253,7 @@ suite('session messaging', { concurrency: 4 }, () => {
 
   test('names the sessions that worked on a topic, or says that there are none', async (t) => {
     const { dir, cwd, cli, codex, claude } = await fixture(t);
-    await mkdir(join(dir, 'other'));
+    for (const folder of [join(dir, 'other'), join(cwd, 'api'), join(cwd, 'release')]) await mkdir(folder);
     const me = await claude({ name: 'Ask around' });
     const [planner, reviewer] = [await codex(), await claude()];
     const elsewhere = await claude({ folder: join(dir, 'other') });
@@ -260,6 +264,9 @@ suite('session messaging', { concurrency: 4 }, () => {
     await elsewhere.write({ type: 'user', message: { content: 'Release the API' } });
     assert.match((await cli(me, 'who', 'api', 'release')).stdout, new RegExp(`^${planner.short}  Codex        \\(no title\\)  mentioned it 1 minute ago\\nAsk with`));
     assert.match((await cli(me, 'who', 'api release', '--all')).stdout, new RegExp(`(^|\\n)${elsewhere.short}  Claude Code  \\(no title\\)  mentioned it`));
+
+    await planner.write({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'This is https://example.com/issues/42.' }] } });
+    assert.match((await cli(me, 'who', 'https://example.com/issues/42')).stdout, new RegExp(`^${planner.short}  .+  mentioned it`));
 
     await writeFile(join(cwd, 'notes.md'), '');
     const nobody = await cli(me, 'who', 'notes.md');

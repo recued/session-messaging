@@ -73,17 +73,27 @@ async function commitAt(revision, folders) {
   return undefined;
 }
 
+// Agents name a line as src/router.ts:42, and use paths from the top of the repository while their
+// shell is in a folder below it.
+function locate(word, folders) {
+  const paths = [word, word.replace(/:\d+(?::\d+)?$/, '')].flatMap((path) => folders.map((folder) => resolve(folder, path)));
+  return paths.find(existsSync) ?? paths.findLast((path) => existsSync(dirname(path))) ?? paths.at(-1);
+}
+
 // Decides what the words name: a commit, files, or else a topic.
 export async function subjectOf(words, { cwd, folders, project }) {
   const now = { time: Date.now(), until: Infinity };
   const name = words.join(' ').trim();
-  const exists = (word) => existsSync(resolve(cwd, word));
-  if (/^(?:[0-9a-f]{7,40}|HEAD(?:[~^]\d*)*)$/i.test(name) && !exists(name)) {
+  const top = await git(cwd, 'rev-parse', '--show-toplevel').catch(() => project);
+  const paths = words.map((word) => locate(word, [cwd, top, project]));
+  // Several plain words are a topic, even if there are folders with these names.
+  const exist = paths.every(existsSync) && (words.length === 1 || /[./]/.test(name));
+  if (/^(?:[0-9a-f]{7,40}|HEAD(?:[~^]\d*)*)$/i.test(name) && !exist) {
     const commit = await commitAt(name, folders);
     if (commit) return commit;
   }
-  if (words.every(exists) || /^\S+\/\S+$/.test(name)) {
-    const files = await Promise.all(words.slice(0, MAX_FILES).map((word) => fileAt(resolve(cwd, word), project)));
+  if (exist || /^(?!\w+:\/\/)\S+\/\S+$/.test(name)) {
+    const files = await Promise.all(paths.slice(0, MAX_FILES).map((path) => fileAt(path, project)));
     return { name, searches: [{ ...now, files, object: words.length === 1 ? 'it' : 'them', markers: files.map(({ marker }) => marker) }] };
   }
   const terms = name.toLowerCase().split(/\s+/);
