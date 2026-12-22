@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { chmod, lstat, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { suite, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { matchingLines } from '../src/log.mjs';
 import { fixture } from './fixture.mjs';
 
@@ -45,6 +47,27 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.match((await cli(me, 'sessions')).stdout, /^~: 4 open sessions\n/);
   });
 
+  test('finds the project whatever the shell and the config file look like', async (t) => {
+    const { dir, cwd, cli, claude } = await fixture(t);
+    await mkdir(join(dir, 'other'));
+    for (const folder of [cwd, join(dir, 'other')]) execFileSync('git', ['-C', folder, 'init'], { stdio: 'pipe' });
+    const me = await claude();
+    const elsewhere = await claude({ folder: join(dir, 'other') });
+    // Git sets this for its hooks, and it would name one repository for every folder.
+    me.env.GIT_DIR = join(cwd, '.git');
+    assert.match((await cli(me, 'sessions')).stdout, /^~\/work: 1 open session\n/);
+
+    const config = join(dir, '.session-messaging/config.json');
+    await mkdir(join(dir, '.session-messaging'));
+    await writeFile(config, '{ "projects": "~/work" }');
+    const { code, stderr } = await cli(me, 'sessions');
+    assert.deepEqual([code, stderr], [1, 'Session messaging: ~/.session-messaging/config.json is not valid: "projects" has to be a list of folders\n']);
+    if (existsSync(cwd.toUpperCase())) {
+      await writeFile(config, JSON.stringify({ projects: [dir.toUpperCase()] }));
+      assert.match((await cli(me, 'sessions')).stdout, new RegExp(`^~: 2 open sessions\n[^]*${elsewhere.short}`));
+    }
+  });
+
   test('delivers a message and its reply to the exact sessions', async (t) => {
     const { cli, codex, claude, app } = await fixture(t);
     const sender = await codex({ name: 'Plan the release' });
@@ -65,6 +88,26 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.equal(app.queued[0].threadId, sender.id);
     assert.match(app.queued[0].text, new RegExp(`^Reply ${recipient.short}-1\\w{5} to ${id} from Claude Code "Router work" in work:\n> Can we change the signature\\? I own \`router.ts\`.\nYes.\n\n`));
     assert.equal(bystander.received.length, 0);
+  });
+
+  test('takes any text, and names the installed command in the message', async (t) => {
+    const { dir, cli, codex, claude, app } = await fixture(t);
+    const [me, peer] = [await claude(), await codex({ preview: 'Long first prompt. '.repeat(40) })];
+    const list = '- first point\n- `second` point';
+    assert.match((await cli(me, 'send', peer.short, list, '--ask')).stdout, /^Question /);
+    const typed = 'It is "quoted", costs $5, and runs `nothing`.';
+    await cli({ ...me, input: `${typed}\n` }, 'send', peer.short, '-');
+    assert.deepEqual(app.queued.map(({ text }) => text.split('\n').slice(1, -2).join('\n')), [list, typed]);
+
+    // A permission rule for session-messaging matches the first word, so the full path would not do.
+    assert.match(app.queued[0].text, /: \S+\/src\/cli\.mjs reply \S+ 'TEXT'\]$/);
+    await symlink(fileURLToPath(new URL('../src/cli.mjs', import.meta.url)), join(dir, 'bin/session-messaging'));
+    await cli(me, 'send', peer.short, 'Hello');
+    assert.match(app.queued[2].text, /: session-messaging reply \S+ 'TEXT'\]$/);
+
+    const [, title] = /Codex +busy +work +(.+)/.exec((await cli(me, 'sessions')).stdout);
+    assert.deepEqual([title.length, title.at(-1)], [120, '…']);
+    assert.match((await cli(me, '--version')).stdout, /^\d+\.\d+\.\d+/);
   });
 
   test('says when Claude Code holds a message, and sees the approval later', async (t) => {
@@ -106,13 +149,16 @@ suite('session messaging', { concurrency: 4 }, () => {
 
     await cli(sender, 'broadcast', '--wake', 'The API changed again');
     assert.deepEqual([idle.received.length, outside.received.length, app.queued.length], [1, 0, 2]);
+
+    await claude({ messagingSocketPath: undefined });
+    assert.match((await cli(sender, 'broadcast', 'Once more')).stderr, /is not listed: it has no inbox/);
   });
 
   test('queues for a closed Codex thread and explains a closed Claude Code session', async (t) => {
     const { cli, codex, claude, app, queuedOffline } = await fixture(t);
     const sender = await claude();
     const closed = await codex({ closed: true });
-    assert.match((await cli(sender, 'send', closed.short, 'For later')).stdout, /queued +Codex .+ \(not open now, and reads it when it is opened again\)/);
+    assert.match((await cli(sender, 'send', closed.short, 'For later')).stdout, /queued +Codex .+ \(closed, or open outside the Codex daemon. It reads the message when it is opened again/);
     assert.equal(app.queued[0].threadId, closed.id);
 
     app.stop();
@@ -154,7 +200,7 @@ suite('session messaging', { concurrency: 4 }, () => {
     await cli(asker, 'send', '--ask', me.short, 'The user has not approved this one.');
 
     const listed = (await cli(me, 'inbox')).stdout;
-    assert.match(listed, new RegExp(`^Questions .+:\n\nQuestion ${id} from Codex "Plan the release" in work, 1 minute ago:\nWho owns \`router.ts\`\\?\nI need to rename it.\n.+ Answer with: \\S+ reply ${id} "TEXT"\n$`));
+    assert.match(listed, new RegExp(`^Questions .+:\n\nQuestion ${id} from Codex "Plan the release" in work, 1 minute ago:\nWho owns \`router.ts\`\\?\nI need to rename it.\n.+ Answer with: \\S+ reply ${id} 'TEXT'\n$`));
     assert.equal(await hook(), listed.trimEnd());
 
     const failed = await cli({ ...me, env: { ...me.env, CODEX_THREAD_ID: asker.id } }, 'reply', id, 'Two clients');
@@ -204,6 +250,9 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.ok((await lstat(claudeSettings)).isSymbolicLink());
     assert.equal((await stat(dotfile)).mode & 0o777, 0o600);
     assert.equal(execFileSync('sh', ['-c', command], { input: '{}', encoding: 'utf8' }), '');
+    // npm cannot remove the hook together with the package, so it has to end quietly without it.
+    const orphan = command.replaceAll('/src/cli.mjs', '/uninstalled/cli.mjs');
+    assert.equal(execFileSync('sh', ['-c', `${orphan} 2>&1`], { input: '{}', encoding: 'utf8' }), '');
     assert.equal(JSON.parse(await readFile(join(dir, '.codex/hooks.json'), 'utf8')).hooks.SessionStart[0].hooks[0].command, command);
     assert.match((await cli(undefined, 'hooks', 'install')).stdout, /already installed.+\n.+already installed/);
     const { clients } = JSON.parse((await cli(undefined, 'doctor')).stdout);
@@ -228,7 +277,7 @@ suite('session messaging', { concurrency: 4 }, () => {
   });
 
   test('shares a title that a session gives itself', async (t) => {
-    const { cli, codex, claude } = await fixture(t);
+    const { dir, cli, codex, claude } = await fixture(t);
     const me = await codex({ name: 'Name from Codex' });
     const peer = await claude();
     assert.match((await cli(me, 'title', 'x'.repeat(200))).stdout, /^Title set: x{119}… \(cut to 120 characters\)\n$/);
@@ -236,6 +285,10 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.match((await cli(peer, 'sessions')).stdout, /Codex .+ Reviewing the pagination API\n/);
     await cli(me, 'title', '--clear');
     assert.match((await cli(peer, 'sessions')).stdout, /Codex .+ Name from Codex\n/);
+    if (process.getuid() === 0) return; // Permissions do not stop the root user.
+    await chmod(join(dir, '.session-messaging/titles'), 0o500);
+    assert.match((await cli(me, 'title', 'Read-only')).stderr, /Access to ~\/\.session-messaging\/titles\/\S+ was denied. If this shell has a sandbox, run the command outside it/);
+    await chmod(join(dir, '.session-messaging/titles'), 0o700);
   });
 
   test('accepts commands and session IDs from version 0.2', async (t) => {
@@ -257,15 +310,32 @@ suite('session messaging', { concurrency: 4 }, () => {
   test('doctor names a session record it cannot use', async (t) => {
     const { cli, codex, claude } = await fixture(t);
     const me = await codex();
+    await codex({ ephemeral: true });
     const healthy = JSON.parse((await cli(me, 'doctor')).stdout);
     assert.deepEqual([healthy.ok, healthy.session.status, healthy.clients.codex.openSessions], [true, 'ready', 1]);
     await claude({ messagingSocketPath: undefined });
     const { code, stdout } = await cli(me, 'doctor');
     assert.equal(code, 1);
-    assert.match(JSON.parse(stdout).notes[0], /version 2\.0\.0\) is not listed: its record has no messagingSocketPath/);
+    assert.match(JSON.parse(stdout).notes[0], /version 2\.0\.0\) is not listed: it has no inbox. Messages need Claude Code 2\.1\.248 or newer/);
   });
 
-  test('explains what a sandbox blocks', async (t) => {
+  test('treats a stopped Codex daemon as normal', async (t) => {
+    const { cli, claude, codex, app } = await fixture(t);
+    const [me, thread] = [await claude(), await codex()];
+    app.stop();
+    const { stdout, stderr } = await cli(me, 'sessions');
+    assert.match(stdout, /^~\/work: 1 open session\n/);
+    assert.equal(stderr, 'No Codex sessions are listed: the Codex daemon is not running. Codex 0.157 or newer starts it with the first session.\n');
+    const { ok, clients } = JSON.parse((await cli(me, 'doctor')).stdout);
+    assert.deepEqual([ok, clients.codex.daemon], [true, 'not running']);
+    // A Codex session outside the daemon cannot be found, so there it is a problem.
+    const outside = JSON.parse((await cli(thread, 'doctor')).stdout);
+    assert.deepEqual([outside.ok, outside.session.status], [false, 'unlisted']);
+    assert.match(outside.session.detail, /other sessions cannot find it\. No Codex sessions are listed/);
+  });
+
+  // On macOS a sandbox refuses the question whether a process runs. On Linux it hides the process.
+  for (const answer of ['EPERM', 'ESRCH']) test(`explains what a sandbox blocks (${answer})`, async (t) => {
     const { dir, cli, codex, claude, app } = await fixture(t);
     const [me, peer] = [await codex(), await claude()];
     app.stop();
@@ -274,9 +344,9 @@ suite('session messaging', { concurrency: 4 }, () => {
       import { syncBuiltinESMExports } from 'node:module';
       import net from 'node:net';
       import os from 'node:os';
-      const blocked = () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); };
-      Object.assign(os, { uptime: blocked });
-      Object.assign(process, { kill: blocked });
+      const fail = (code) => () => { throw Object.assign(new Error('blocked'), { code }); };
+      Object.assign(os, { uptime: fail('EPERM') });
+      Object.assign(process, { kill: fail('${answer}') });
       Object.assign(net, { createConnection(path) {
         const socket = new net.Socket();
         process.nextTick(() => socket.destroy(Object.assign(new Error(\`connect EPERM \${path}\`), { code: 'EPERM' })));
@@ -284,13 +354,16 @@ suite('session messaging', { concurrency: 4 }, () => {
       } });
       syncBuiltinESMExports();
     `);
-    const sandboxed = { ...me, env: { ...me.env, NODE_OPTIONS: `--import=${sandbox}` } };
+    const sandboxed = { ...me, env: { ...me.env, NODE_OPTIONS: `--import=${sandbox}`, CODEX_OS_ERROR: '1' } };
     const listed = await cli(sandboxed, 'sessions');
     assert.match(listed.stdout, new RegExp(`${peer.short}  Claude Code  busy`));
-    assert.match(listed.stderr, /Codex sessions are not listed.+ or the sandbox of this shell blocked it/);
-    const { code, stderr } = await cli(sandboxed, 'send', peer.short, 'Hello');
-    assert.equal(code, 1);
-    assert.match(stderr, /failed .+the sandbox of this shell blocked the connection. Run the command outside the sandbox/);
+    assert.equal(listed.stderr, 'Codex sessions are not listed: the sandbox of this shell blocks the connection. Run the command outside the sandbox.\n');
+    assert.equal(JSON.parse((await cli(sandboxed, 'doctor')).stdout).clients.codex.daemon, undefined);
+    for (const recipient of [peer, await codex()]) {
+      const { code, stderr } = await cli(sandboxed, 'send', recipient.short, 'Hello');
+      assert.equal(code, 1);
+      assert.match(stderr, /^Session messaging: Not sent\.\n  failed .+ \(the sandbox of this shell blocked the connection. Run the command outside the sandbox\)\n$/);
+    }
   });
 
   test('finds a line wherever it falls in a large log', async (t) => {

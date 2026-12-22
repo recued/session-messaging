@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { resolve } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { delimiter, join, resolve } from 'node:path';
+import { text as readAll } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { claudeLog, sendToClaude } from './claude.mjs';
@@ -10,6 +12,7 @@ import {
 } from './message.mjs';
 import { changeHooks } from './hooks.mjs';
 import { openQuestions, questionList } from './inbox.mjs';
+import { version } from './manifest.mjs';
 import { displayPath } from './projects.mjs';
 import { clearTitle, currentSession, describeSession, matchSession, openRoster, setTitle } from './roster.mjs';
 
@@ -29,15 +32,18 @@ Run these from the shell tool of an open Codex or Claude Code session. Every ope
 receive messages. There is nothing to start and nothing to join.
 
 sessions   Lists the open sessions in this project. --all adds the other projects.
-send       SESSION is an ID from the list. A closed Codex thread also works.
+send       SESSION is an ID from the list. A closed Codex session also works.
 broadcast  Reaches the busy sessions in this project. --wake adds the idle ones.
 --ask      Marks the message as a question. It stays in the recipient's inbox until answered.
+TEXT       Put it in single quotes, or use - to read it from standard input. In double quotes,
+           the shell runs what is between backticks.
 inbox      Lists the questions this session has not answered.
 status     Shows whether each recipient has the message, and the replies to it.
 hooks      Shows open questions again when a session resumes or its client compacts it.
 
 --provider codex|claude  Choose the client if the shell has the environment of both.
---codex-socket PATH      Use a local Codex App Server other than the daemon.`;
+--codex-socket PATH      Use a local Codex App Server other than the daemon.
+--version                Print the version.`;
 
 const nothingToDo = 'Every open Codex and Claude Code session can receive messages. Run sessions to see them.';
 const retiredCommands = {
@@ -48,11 +54,19 @@ const retiredCommands = {
 const details = {
   held: 'waiting for the user to approve it in that session',
   unconfirmed: 'written to its inbox, but its log does not show the message yet',
+  unlisted: 'closed, or open outside the Codex daemon. It reads the message when it is opened again or gets its next prompt',
 };
 
 const print = (text) => process.stdout.write(`${text}\n`);
 const count = (number, noun) => `${number} ${noun}${number === 1 ? '' : 's'}`;
 const quoted = (path) => (/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`);
+
+// Permission rules match the first word of a command, so messages name the installed command. A checkout
+// that is not on the PATH needs its full path.
+function ownCommand() {
+  const installed = (process.env.PATH ?? '').split(delimiter).map((folder) => join(folder, 'session-messaging')).find(existsSync);
+  return installed && realpathSync(installed) === entry ? 'session-messaging' : quoted(entry);
+}
 
 function messageText(words, usage) {
   const text = words.join(' ').trim();
@@ -70,8 +84,10 @@ function ownLog({ client, id }) {
 
 const received = (log, id) => receivedMessages(matchingLines(log, [addressedTo(id)]), id);
 
+const isDenied = ({ code }) => ['EPERM', 'EACCES', 'EROFS'].includes(code);
+
 function reasonFor(error) {
-  if (error.code === 'EPERM' || error.code === 'EACCES') return 'the sandbox of this shell blocked the connection. Run the command outside the sandbox';
+  if (isDenied(error)) return 'the sandbox of this shell blocked the connection. Run the command outside the sandbox';
   if (error.code === 'ECONNREFUSED' || error.code === 'ENOENT') return 'the session has closed';
   return error.message;
 }
@@ -88,14 +104,15 @@ function findRecipient({ sessions, me, notes }, query) {
 
 async function deliver({ me, codex, codexSocket }, recipients, { kind, text, depth, replyTo, quote, broadcast }) {
   const id = newMessageId(me.id, depth);
-  const replyCommand = `${quoted(entry)} reply ${id} "TEXT"${codexSocket ? ` --codex-socket ${quoted(codexSocket)}` : ''}`;
+  // Single quotes, because the shell would run a command that a reply mentions in backticks.
+  const replyCommand = `${ownCommand()} reply ${id} 'TEXT'${codexSocket ? ` --codex-socket ${quoted(codexSocket)}` : ''}`;
   const results = await Promise.all(recipients.map(async (to) => {
     const content = composeMessage({
       kind, id, replyTo, from: me, to, audience: broadcast && recipients.length, quote, text, replyCommand,
     });
     try {
       const state = to.client === 'claude' ? await sendToClaude(to, id, content) : await sendToCodex(codex, to.id, content);
-      return { to, state, detail: to.closed ? 'not open now, and reads it when it is opened again' : details[state] };
+      return { to, state, detail: to.closed ? details.unlisted : details[state] };
     } catch (error) {
       return { to, state: 'failed', detail: reasonFor(error) };
     }
@@ -105,8 +122,8 @@ async function deliver({ me, codex, codexSocket }, recipients, { kind, text, dep
   print([`${kind} ${id}${replyTo ? ` to ${replyTo}` : ''}`, ...lines].join('\n'));
 }
 
-function listSessions({ me, project: here, sessions, notes }, { all, json }) {
-  for (const note of notes) process.stderr.write(`${note}\n`);
+function listSessions({ me, project: here, sessions, notes, hint }, { all, json }) {
+  for (const note of hint ? [...notes, hint] : notes) process.stderr.write(`${note}\n`);
   const visible = sessions.filter(({ id, scripted }) => !scripted || id === me?.id);
   const shown = visible.filter(({ project }) => all || project === here);
   if (json) {
@@ -145,6 +162,8 @@ async function broadcast(roster, { ask, wake }, words) {
   if (!recipients.length) throw new Error(['Not sent. No other session in this project is ' + (idle.length ? 'busy.' : 'open.'), ...skipped, ...notes].join('\n'));
   await deliver(roster, recipients, { kind: ask ? 'Question' : 'Message', text, broadcast: true });
   if (skipped.length) print(skipped.join('\n'));
+  // A session that could not be listed did not get the message either.
+  for (const note of notes) process.stderr.write(`${note}\n`);
 }
 
 async function reply(roster, { ask }, [messageId, ...words]) {
@@ -203,7 +222,7 @@ async function showOpenQuestions() {
     let input = '';
     for await (const chunk of process.stdin) input += chunk;
     const { session_id: id, transcript_path: log } = JSON.parse(input);
-    process.stdout.write(questionList(openQuestions(log, id), { hook: true }));
+    process.stdout.write(questionList(openQuestions(log, id), { hook: ownCommand() }));
   } catch {
     // Without a readable log there are no questions to show.
   }
@@ -235,7 +254,9 @@ const commands = {
 };
 
 async function main([command, ...args]) {
+  if (Number.parseInt(process.versions.node, 10) < 22) throw new Error(`Node.js 22 or newer is needed. This is ${process.version}.`);
   if (!command || ['help', '--help', '-h'].includes(command)) return print(help);
+  if (['version', '--version', '-v'].includes(command)) return print(version);
   if (Object.hasOwn(retiredCommands, command)) return print(retiredCommands[command]);
   if (command === 'codex' || command === 'claude') {
     throw new Error(`The ${command} launcher is no longer needed. Open ${command} as usual. ${nothingToDo}`);
@@ -244,7 +265,9 @@ async function main([command, ...args]) {
   if (!definition && command !== 'doctor') throw new Error(`Unknown command ${command}. Run session-messaging --help.`);
   const retiredOptions = ['workspace', 'label', 'socket'];
   const { values: { 'codex-socket': socket, ...values }, positionals } = parseArgs({
-    args, allowPositionals: true, options: {
+    // A message can start with a dash, for example a list. No option contains a space, so mark it as text.
+    args: args.map((arg) => (/^-\S*\s/.test(arg) ? `\0${arg}` : arg)),
+    allowPositionals: true, options: {
       provider: { type: 'string' }, 'codex-socket': { type: 'string' }, help: { type: 'boolean', short: 'h' },
       ...Object.fromEntries(retiredOptions.map((name) => [name, { type: 'string' }])), ...definition?.options,
     },
@@ -258,16 +281,20 @@ async function main([command, ...args]) {
 
   const self = currentSession(values.provider);
   if (!self && !definition.anywhere) throw new Error(`Run ${command} from the shell tool of an open Codex or Claude Code session.`);
-  if (!definition.roster) return definition.run(self, values, positionals);
+  const words = positionals.map((word) => word.replace('\0', ''));
+  if (words.at(-1) === '-') words[words.length - 1] = await readAll(process.stdin);
+  if (!definition.roster) return definition.run(self, values, words);
   const roster = await openRoster({ self, codexSocket });
   try {
-    await definition.run(roster, values, positionals);
+    await definition.run(roster, values, words);
   } finally {
     roster.close();
   }
 }
 
 main(process.argv.slice(2)).catch((error) => {
-  process.stderr.write(`Session messaging: ${error.message}\n`);
+  const message = isDenied(error) && error.path
+    ? `Access to ${displayPath(error.path)} was denied. If this shell has a sandbox, run the command outside it.` : error.message;
+  process.stderr.write(`Session messaging: ${message}\n`);
   process.exitCode = 1;
 });

@@ -45,10 +45,12 @@ export function currentSession(provider) {
 
 // Both clients publish their open sessions, so nothing has to register or keep running.
 export async function openRoster({ self, codexSocket }) {
-  const [claude, codex] = await Promise.all([claudeSessions(), codexSessions(codexSocket)]);
+  // This reads config.json and can fail, so it comes before the connection that would have to be closed.
   const locate = projectFinder();
+  const [claude, codex] = await Promise.all([claudeSessions(), codexSessions(codexSocket)]);
   const describe = async (session) => ({
-    ...session, title: readTitle(session.id) ?? oneLine(session.name), ...await locate(session.cwd),
+    // A Codex thread without a name shows its first prompt, which can be long.
+    ...session, title: readTitle(session.id) ?? cut(oneLine(session.name), MAX_TITLE_LENGTH), ...await locate(session.cwd),
   });
   const sessions = await Promise.all([...claude.sessions, ...codex.sessions].map(describe));
   let me = self && sessions.find(({ id }) => id === self.id);
@@ -56,7 +58,7 @@ export async function openRoster({ self, codexSocket }) {
   const { project } = me ?? await locate(process.cwd());
   return {
     me, project, sessions, codexSocket, codex: codex.connection,
-    notes: [...claude.notes, ...codex.notes], close: () => codex.connection?.close(),
+    notes: [...claude.notes, ...codex.notes], hint: codex.hint, close: () => codex.connection?.close(),
   };
 }
 

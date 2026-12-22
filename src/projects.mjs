@@ -15,7 +15,7 @@ function inside(folder, path) {
 
 function real(path) {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path); // On macOS, a folder can be typed in another case than it has.
   } catch {
     return resolve(path);
   }
@@ -35,15 +35,19 @@ function configuredFolders() {
     throw error;
   }
   try {
-    return (JSON.parse(text).projects ?? []).map((folder) => real(folder.replace(/^~(?=\/|$)/, homedir())));
+    const { projects = [] } = JSON.parse(text);
+    if (!Array.isArray(projects) || !projects.every((folder) => typeof folder === 'string')) throw new Error('"projects" has to be a list of folders');
+    return projects.map((folder) => real(folder.replace(/^~(?=\/|$)/, homedir())));
   } catch (error) {
-    throw new Error(`${path} is not valid: ${error.message}`);
+    throw new Error(`${displayPath(path)} is not valid: ${error.message}`);
   }
 }
 
 async function repositoryOf(folder) {
+  // Git sets GIT_DIR for the commands it runs, such as hooks. It would name one repository for every folder.
+  const { GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE, ...env } = process.env;
   try {
-    const { stdout } = await run('git', ['-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { timeout: 2_000 });
+    const { stdout } = await run('git', ['-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { env, timeout: 2_000 });
     const directory = real(stdout.trim());
     return basename(directory) === '.git' ? dirname(directory) : directory;
   } catch {

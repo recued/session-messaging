@@ -6,22 +6,34 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { matchingLines } from './log.mjs';
 import { addressedTo } from './message.mjs';
 
+// Earlier versions have no inbox, or only have one if a server-side setting turned it on.
+const CLAUDE_MINIMUM = '2.1.248';
 const INBOX_TIMEOUT_MS = 3_000;
 const RECEIPT_TIMEOUT_MS = 2_000;
 
 export const claudeHome = () => resolve(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'));
 
-function isRunning(pid) {
+const isBlocked = ({ code }) => code === 'EPERM' || code === 'EACCES';
+
+function isSocket(path) {
+  return lstatSync(path, { throwIfNoEntry: false })?.isSocket() ?? false;
+}
+
+// The sandboxes on Linux hide the processes outside them, so a process that seems to be gone can
+// still run. Its inbox then gives the answer: nobody accepts connections once the session has ended.
+async function isOpen({ pid, messagingSocketPath: inbox }) {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error.code === 'EPERM';
+    if (isBlocked(error)) return true;
   }
-}
-
-function isSocket(path) {
-  return lstatSync(path, { throwIfNoEntry: false })?.isSocket() ?? false;
+  if (!inbox || !isSocket(inbox)) return false;
+  const socket = createConnection(inbox);
+  return new Promise((resolve) => {
+    socket.once('connect', () => resolve(true));
+    socket.once('error', (error) => resolve(isBlocked(error)));
+  }).finally(() => socket.destroy());
 }
 
 function startupTime() {
@@ -34,7 +46,7 @@ function startupTime() {
 
 // Claude Code keeps one record per running process. An abrupt end, such as a power loss, leaves
 // the record behind, and after the restart its process ID can belong to something else.
-export function claudeSessions() {
+export async function claudeSessions() {
   const directory = join(claudeHome(), 'sessions');
   const startedUp = startupTime();
   const sessions = new Map();
@@ -49,10 +61,14 @@ export function claudeSessions() {
       notes.push(`Claude Code session record ${name} could not be read.`);
       continue;
     }
-    if (!isRunning(record.pid) || record.startedAt < startedUp) continue;
+    if (record.startedAt < startedUp || !await isOpen(record)) continue;
+    const scripted = record.entrypoint?.startsWith('sdk-') ?? false;
     const missing = ['sessionId', 'cwd', 'messagingSocketPath'].filter((field) => typeof record[field] !== 'string');
     if (missing.length) {
-      notes.push(`A Claude Code session (process ${record.pid}, version ${record.version}) is not listed: its record has no ${missing.join(', ')}.`);
+      const reason = missing[0] === 'messagingSocketPath'
+        ? `it has no inbox. Messages need Claude Code ${CLAUDE_MINIMUM} or newer, and /status in that session shows its peer address`
+        : `its record has no ${missing.join(', ')}`;
+      if (!scripted) notes.push(`A Claude Code session (process ${record.pid}, version ${record.version}) is not listed: ${reason}.`);
       continue;
     }
     const id = record.sessionId.toLowerCase();
@@ -61,8 +77,7 @@ export function claudeSessions() {
       client: 'claude', clientName: 'Claude Code', id, cwd: record.cwd, name: record.name,
       // The other states are "idle" and "shell", a finished turn with a background command.
       busy: record.status === 'busy' || record.status === 'waiting',
-      scripted: record.entrypoint?.startsWith('sdk-') ?? false,
-      updatedAt: record.updatedAt, inbox: record.messagingSocketPath, file,
+      scripted, updatedAt: record.updatedAt, inbox: record.messagingSocketPath, file,
     });
   }
   return { sessions: [...sessions.values()], notes };

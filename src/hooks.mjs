@@ -18,10 +18,11 @@ const isOurs = ({ command }) => command?.endsWith("/cli.mjs' hooks run") ?? fals
 const shellQuote = (path) => `'${path.replaceAll("'", "'\\''")}'`;
 
 function hookCommand(entry) {
-  // process.execPath can name one exact version, which a package manager deletes on upgrade.
-  const node = ['/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node']
-    .find((path) => existsSync(path) && realpathSync(path) === realpathSync(process.execPath)) ?? process.execPath;
-  return `${shellQuote(node)} ${shellQuote(entry)} hooks run`;
+  // Homebrew deletes the folder of the exact version on upgrade, and keeps this link to the current one.
+  const link = process.execPath.replace(/\/Cellar\/([^/]+)\/[^/]+\//, '/opt/$1/');
+  const node = existsSync(link) ? link : process.execPath;
+  // npm runs nothing when it uninstalls a package, so the hook has to end quietly once the package is gone.
+  return `[ ! -f ${shellQuote(entry)} ] || ${shellQuote(node)} ${shellQuote(entry)} hooks run`;
 }
 
 function readSettings(path) {

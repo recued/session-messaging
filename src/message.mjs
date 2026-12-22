@@ -11,7 +11,7 @@ const messageId = `[0-9a-f]{8}-[0-${MAX_REPLIES}][0-9a-z]{${RANDOM_LENGTH}}`;
 // their first characters. The last eight are random for both clients.
 export const shortId = (id) => id.slice(-8);
 
-export const cut = (text, length) => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
+export const cut = (text, length) => (text?.length > length ? `${text.slice(0, length - 1)}…` : text);
 
 // A message ID names its sender and its place in a chain of replies. The recipient can answer
 // without a registry of past messages.

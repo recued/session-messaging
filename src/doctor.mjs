@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import manifest from '../package.json' with { type: 'json' };
 import { codexHookTrust, hookStatus } from './hooks.mjs';
+import { version } from './manifest.mjs';
 import { currentSession, openRoster } from './roster.mjs';
 
 const run = promisify(execFile);
@@ -14,11 +14,11 @@ async function installedVersion(binary) {
   }
 }
 
-function sessionReport(self, { me }, issue) {
+function sessionReport(self, { me, hint }, issue) {
   if (issue) return { status: 'unavailable', detail: issue };
   if (!self) return { status: 'outside_session' };
   const { client, id } = self;
-  if (me.unlisted) return { status: 'unlisted', client, id, detail: `${me.clientName} does not list this session, so other sessions cannot find it.` };
+  if (me.unlisted) return { status: 'unlisted', client, id, detail: [`${me.clientName} does not list this session, so other sessions cannot find it.`, client === 'codex' && hint].filter(Boolean).join(' ') };
   return { status: 'ready', client, id, title: me.title, project: me.project };
 }
 
@@ -40,15 +40,15 @@ export async function diagnose({ provider, codexSocket }) {
   }
   roster.close();
   const session = sessionReport(self, roster, issue);
-  const open = (client) => roster.sessions.filter((entry) => entry.client === client).length;
+  const open = (client) => roster.sessions.filter((entry) => entry.client === client && !entry.scripted).length;
   return {
     ok: ['ready', 'outside_session'].includes(session.status) && !roster.notes.length,
-    version: manifest.version,
+    version,
     node: process.version,
     platform: process.platform,
     session,
     clients: {
-      codex: { version: codex, openSessions: open('codex'), hook: codexHook },
+      codex: { version: codex, openSessions: open('codex'), daemon: roster.codex ? 'running' : roster.hint && 'not running', hook: codexHook },
       claude: { version: claude, openSessions: open('claude'), hook: hookStatus('claude') },
     },
     notes: roster.notes,

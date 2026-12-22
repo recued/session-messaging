@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { WebSocket } from 'ws';
@@ -20,7 +20,8 @@ let appSocket = join(temp, 'codex.sock');
 const codexHome = join(temp, 'codex');
 const claudeConfig = join(temp, 'claude');
 const baseEnv = {
-  PATH: process.env.PATH, HOME: temp, CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeConfig, TERM: 'dumb', NO_COLOR: '1',
+  // The command is on the PATH after a global install, so messages name it without its folder.
+  PATH: `${dirname(cli)}${delimiter}${process.env.PATH}`, HOME: temp, CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeConfig, TERM: 'dumb', NO_COLOR: '1',
 };
 const question = 'Which session owns the router fixture?';
 const answer = 'This Claude Code session owns it.';
@@ -178,7 +179,7 @@ try {
   const listed = JSON.parse(await waitFor(() => command({ CLAUDE_CODE_SESSION_ID: claudeId }, 'sessions', '--json').then((text) => text.includes(claudeId) && text), 'both sessions in the roster'));
   assert.deepEqual(new Set(listed.map(({ id }) => id)), new Set([thread.id, claudeId]));
   steps.codex.push({ when: 'Ask who owns the fixture', run: () => `'${cli}' send ${claudeId} '${question}' --codex-socket '${appSocket}'` });
-  steps.claude.push({ when: question, run: (content) => /needs: ([^\]]+)\]/.exec(content)[1].replace('"TEXT"', `'${answer}'`) });
+  steps.claude.push({ when: question, run: (content) => /needs: ([^\]]+)\]/.exec(content)[1].replace('TEXT', answer) });
   await prompt('Ask who owns the fixture');
   await saw('codex', answer);
   const received = requests.codex.at(-1).slice(requests.codex.at(-1).lastIndexOf('Reply '));
@@ -213,8 +214,9 @@ try {
   // A user does this in the review that Codex shows for a new hook.
   await appendFile(join(codexHome, 'config.toml'), `[hooks.state.${JSON.stringify(hook.key)}]\ntrusted_hash = ${JSON.stringify(hook.currentHash)}\n`);
   codex.close();
-  server.kill('SIGKILL');
-  await once(server, 'close');
+  // The npm package can run Codex behind a wrapper, which passes this signal on.
+  server.kill('SIGTERM');
+  await once(server, 'exit');
   appSocket = join(temp, 'codex-restarted.sock');
   server = start('codex', ['app-server', '--listen', `unix://${appSocket}`]);
   codex = await connectCodex();

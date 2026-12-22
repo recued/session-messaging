@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { appendFile, chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -8,13 +8,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
+const nodeBinary = process.execPath;
 const entry = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 
 // Answers like the codex binary: it knows the daemon's socket and can queue without a daemon.
 const codexBinary = `#!/bin/sh
 case "$1 $2" in
-  "app-server daemon") [ -S "$FIXTURE/app.sock" ] || exit 1; printf '{"status":"running","socketPath":"%s"}' "$FIXTURE/app.sock" ;;
-  "queue --thread") printf '%s\\n%s' "$3" "$5" > "$FIXTURE/queued" ;;
+  "app-server daemon") if [ ! -S "$FIXTURE/app.sock" ]; then echo "Error: failed to connect (os error \${CODEX_OS_ERROR:-2})" >&2; exit 1; fi; printf '{"status":"running","socketPath":"%s"}' "$FIXTURE/app.sock" ;;
+  "queue --thread") if [ -n "$CODEX_OS_ERROR" ]; then echo "Error: failed to start (os error $CODEX_OS_ERROR)" >&2; exit 1; fi; printf '%s\\n%s' "$3" "$5" > "$FIXTURE/queued" ;;
   *) echo "codex-cli 0.0.0" ;;
 esac
 `;
@@ -107,6 +108,9 @@ export async function fixture(t) {
     if (!running) {
       process.kill('SIGKILL');
       await once(process, 'exit');
+      server.close();
+      // A session that crashed leaves its inbox behind, and nobody accepts connections there.
+      spawnSync(nodeBinary, ['-e', `require('net').createServer().listen(${JSON.stringify(inbox)}, () => process.kill(process.pid, 'SIGKILL'))`]);
     }
     return session;
   }
@@ -114,7 +118,7 @@ export async function fixture(t) {
   function cli(session, ...args) {
     const env = { HOME: dir, FIXTURE: dir, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, ...session?.env };
     return new Promise((done) => {
-      const child = execFile(process.execPath, [entry, ...args], { cwd, env, timeout: 15_000 }, async (error, stdout, stderr) => {
+      const child = execFile(nodeBinary, [entry, ...args], { cwd, env, timeout: 15_000 }, async (error, stdout, stderr) => {
         // The clients add a command's output to the conversation log, where later commands look for it.
         if (session?.log && stdout) await appendFile(session.log, `${JSON.stringify({ type: 'tool_result', content: stdout })}\n`);
         done({ code: error ? error.code : 0, stdout, stderr });

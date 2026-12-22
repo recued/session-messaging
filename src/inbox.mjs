@@ -24,13 +24,14 @@ function age(at) {
   return `${number} ${unit}${number === 1 ? '' : 's'} ago`;
 }
 
-export function questionList(questions, { hook = false } = {}) {
+// The hook passes the command that lists the rest, because it shows only the newest questions.
+export function questionList(questions, { hook } = {}) {
   if (!questions.length) return hook ? '' : 'No open questions for this session.';
   const shown = hook ? questions.slice(-HOOK_QUESTIONS) : questions;
   const hidden = questions.length - shown.length;
   return [
     'Questions from other sessions that this session has not answered:',
     ...shown.map(({ id, from, at, text, guidance }) => `Question ${id} from ${from}, ${age(at)}:\n${hook ? cut(text, HOOK_TEXT_LENGTH) : text}\n${guidance}`),
-    ...(hidden ? [`${hidden} older ${hidden === 1 ? 'question is' : 'questions are'} not shown. Run session-messaging inbox to see them all.`] : []),
+    ...(hidden ? [`${hidden} older ${hidden === 1 ? 'question is' : 'questions are'} not shown. Run ${hook} inbox to see them all.`] : []),
   ].join('\n\n');
 }

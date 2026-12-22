@@ -6,20 +6,33 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { WebSocket } from 'ws';
-import manifest from '../package.json' with { type: 'json' };
+import { version } from './manifest.mjs';
 
 const TIMEOUT_MS = 5_000;
 const run = promisify(execFile);
 
 export const codexHome = () => resolve(process.env.CODEX_HOME ?? join(homedir(), '.codex'));
 
+// Codex ends its errors with the number of the operating system's error. A sandbox refuses the
+// operation (1, 13) or makes the file system read-only (30).
+const isBlocked = (stderr) => /\(os error (1|13|30)\)/.test(stderr);
+const NOT_RUNNING = 'No Codex sessions are listed: the Codex daemon is not running. Codex 0.157 or newer starts it with the first session.';
+const BLOCKED = 'Codex sessions are not listed: the sandbox of this shell blocks the connection. Run the command outside the sandbox.';
+
+// Returns the daemon's socket, or the reason why there is none. Having no daemon is normal while no
+// Codex session is open, so that is only a hint.
 async function daemonSocket() {
   try {
     const { stdout } = await run('codex', ['app-server', 'daemon', 'version'], { timeout: TIMEOUT_MS });
     const { status, socketPath } = JSON.parse(stdout);
-    return status === 'running' ? { path: socketPath } : {};
-  } catch (error) {
-    return { missing: error.code === 'ENOENT' };
+    return status === 'running' ? { path: socketPath } : { hint: NOT_RUNNING };
+  } catch ({ code, killed, stderr = '', message }) {
+    if (code === 'ENOENT') return {}; // Codex is not installed.
+    if (isBlocked(stderr)) return { note: BLOCKED };
+    // Versions without a daemon do not know the command, and exit with code 2.
+    if (code === 2 || /\(os error (2|61|111)\)/.test(stderr)) return { hint: NOT_RUNNING };
+    const reason = killed ? 'the daemon did not answer' : (stderr.trim() || message).split('\n')[0];
+    return { note: `Codex sessions are not listed: ${reason}` };
   }
 }
 
@@ -56,7 +69,7 @@ async function connect(path) {
   }
 
   await request('initialize', {
-    clientInfo: { name: 'session_messaging', version: manifest.version }, capabilities: { experimentalApi: true },
+    clientInfo: { name: 'session_messaging', version }, capabilities: { experimentalApi: true },
   });
   ws.send(JSON.stringify({ method: 'initialized' }));
   return { request, close: () => ws.terminate() };
@@ -74,9 +87,8 @@ function sessionOf({ status, value, reason }) {
 }
 
 export async function codexSessions(socketPath) {
-  const { path, missing } = socketPath ? { path: resolve(socketPath) } : await daemonSocket();
-  if (missing) return { sessions: [], notes: [] };
-  if (!path) return { sessions: [], notes: ['Codex sessions are not listed. No Codex daemon is running, or the sandbox of this shell blocked it. For another local App Server, pass --codex-socket PATH.'] };
+  const { path, note, hint } = socketPath ? { path: resolve(socketPath) } : await daemonSocket();
+  if (!path) return { sessions: [], notes: note ? [note] : [], hint };
   let connection;
   try {
     connection = await connect(path);
@@ -94,7 +106,7 @@ export async function codexSessions(socketPath) {
     return { sessions, notes, connection };
   } catch (error) {
     connection?.close();
-    return { sessions: [], notes: [`Codex sessions are not listed: ${error.message}.`] };
+    return { sessions: [], notes: [error.code === 'EPERM' || error.code === 'EACCES' ? BLOCKED : `Codex sessions are not listed: ${error.message}.`] };
   }
 }
 
@@ -113,8 +125,10 @@ export async function sendToCodex(connection, threadId, content) {
     await connection.request('thread/queue/add', { threadId, clientUserMessageId: randomUUID(), input });
   } else {
     // The default error repeats the whole command, and with it the message.
-    await run('codex', ['queue', '--thread', threadId, '--message', content], { timeout: TIMEOUT_MS })
-      .catch(({ code, stderr }) => { throw new Error(stderr?.trim() || `codex queue failed (${code})`); });
+    await run('codex', ['queue', '--thread', threadId, '--message', content], { timeout: TIMEOUT_MS }).catch(({ code, stderr = '' }) => {
+      if (isBlocked(stderr)) throw Object.assign(new Error('codex queue was blocked'), { code: 'EPERM' });
+      throw new Error(code === 'ENOENT' ? 'the codex command was not found' : stderr.trim() || `codex queue failed (${code})`);
+    });
   }
   return 'queued';
 }
