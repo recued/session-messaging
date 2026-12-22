@@ -1,6 +1,6 @@
 {
   "name": "session-messaging",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "description": "Find the open Codex or Claude Code session that worked on something, and ask it",
   "author": "Session Messaging contributors",

@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 - End quietly when a reader such as `head` closes the output early. It used to print a Node.js error.
+- Explain in the README what this tool adds to Claude Code's own messages, and how well `who` finds the right session.
 
 ## 0.4.0
 
