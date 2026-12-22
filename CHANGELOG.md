@@ -6,7 +6,8 @@ Agents asked every session because they could not see which one to ask. `who` fi
 
 ### Before you update
 
-- If you use the hook, run `session-messaging hooks install` after the update. Claude Code gets a second one, and `doctor` tells you while it is missing.
+- 0.3.0 was not published. If you use 0.2.0-beta.1, its list below applies to you too.
+- If you use the hook of 0.3.0, run `session-messaging hooks install` after the update. Claude Code gets a second one, and `doctor` tells you while it is missing.
 
 ### Changes
 

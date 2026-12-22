@@ -345,7 +345,7 @@ suite('session messaging', { concurrency: 4 }, () => {
   });
 
   test('installs and removes its hook without touching other settings', async (t) => {
-    const { dir, cli } = await fixture(t);
+    const { app, dir, cli } = await fixture(t);
     const claudeSettings = join(dir, '.claude/settings.json');
     const dotfile = join(dir, 'dotfiles.json');
     const other = { type: 'command', command: 'echo hi' };
@@ -368,8 +368,12 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.equal(execFileSync('sh', ['-c', `${orphan} 2>&1`], { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' }), '');
     assert.equal(JSON.parse(await readFile(join(dir, '.codex/hooks.json'), 'utf8')).hooks.SessionStart[0].hooks[0].command, command);
     assert.match((await cli(undefined, 'hooks', 'install')).stdout, /already installed.+\n.+already installed/);
-    const { clients } = JSON.parse((await cli(undefined, 'doctor')).stdout);
-    assert.deepEqual([clients.claude.hook, clients.codex.hook], ['installed', 'installed']);
+    for (const [trustStatus, status] of [['untrusted', /waits for you to review it/], ['modified', /has changed since you approved it/], ['trusted', /^installed$/]]) {
+      app.hooks = [{ command: 'echo hi', trustStatus: 'trusted' }, { command, trustStatus }];
+      const { clients } = JSON.parse((await cli(undefined, 'doctor')).stdout);
+      assert.equal(clients.claude.hook, 'installed');
+      assert.match(clients.codex.hook, status);
+    }
 
     // Version 0.3 used only the first event.
     const { PostToolUse, ...before } = settings.hooks;

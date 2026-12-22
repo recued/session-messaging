@@ -5,6 +5,10 @@ import { version } from './manifest.mjs';
 import { currentSession, openRoster } from './roster.mjs';
 
 const run = promisify(execFile);
+const NEEDS_REVIEW = {
+  untrusted: 'installed, but Codex waits for you to review it. Run /hooks in Codex.',
+  modified: 'installed, but it has changed since you approved it in Codex. Run /hooks there and approve it again.',
+};
 
 async function installedVersion(binary) {
   try {
@@ -36,7 +40,7 @@ export async function diagnose({ provider, codexSocket }) {
   let codexHook = hookStatus('codex');
   if (codexHook === 'installed' && roster.codex) {
     const trust = await codexHookTrust(roster.codex).catch(() => undefined);
-    if (trust === 'untrusted' || trust === 'modified') codexHook = 'installed, but Codex waits for you to review it. Run /hooks in Codex.';
+    codexHook = NEEDS_REVIEW[trust] ?? codexHook;
   }
   roster.close();
   const session = sessionReport(self, roster, issue);

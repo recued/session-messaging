@@ -99,7 +99,7 @@ export function hookStatus(client) {
   return covers(own, events) ? 'installed' : 'installed by an older version. Run hooks install again.';
 }
 
-// Codex runs a hook only after its user has reviewed it.
+// Codex runs a hook only after its user has reviewed it, and asks again when the hook has changed.
 export async function codexHookTrust(connection) {
   const { data } = await connection.request('hooks/list', { cwds: [process.cwd()] });
   return data.flatMap(({ hooks }) => hooks).find(isOurs)?.trustStatus;

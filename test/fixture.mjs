@@ -39,7 +39,7 @@ export async function fixture(t) {
   });
 
   const threads = [];
-  const app = { queued: [], beforeListing() {} };
+  const app = { queued: [], hooks: [], beforeListing() {} };
   const http = createHttpServer();
   const sockets = new WebSocketServer({ server: http });
   sockets.on('connection', (client) => client.on('message', async (data) => {
@@ -52,6 +52,7 @@ export async function fixture(t) {
       result = { data: open.map((thread) => thread.id) };
     }
     if (method === 'thread/read') result = { thread: open.find((thread) => thread.id === params.threadId) };
+    if (method === 'hooks/list') result = { data: [{ hooks: app.hooks }] };
     if (method === 'thread/queue/add') {
       if (threads.some((thread) => thread.id === params.threadId)) {
         app.queued.push({ threadId: params.threadId, text: params.input[0].text });
