@@ -28,6 +28,16 @@ A session's own ID comes from the environment that its client gives to shell com
 
 The logs of a few busy sessions can have several GB. Four threads search their raw bytes and parse only the lines that contain the name.
 
+**How well it works.** This was tested with all the logs that one project wrote in a week. They have 66 commits for which the session is certain, because Git's answer to the commit command is in its log. `who` does not look at that answer.
+
+| Question | Right session first | Among the first two |
+| --- | --- | --- |
+| Who made this commit? | 66 of 66 | 66 of 66 |
+| Who works on this file? One file of each commit, as if asked 3 minutes before the commit. | 60 of 66 | 64 of 66 |
+| Who works on this topic? Two words from the message of each commit, as if asked 3 minutes before it. | 49 of 63 | 56 of 63 |
+
+Another project can give other numbers. A file or a commit is more reliable than a topic.
+
 ## Delivery
 
 **Codex.** The command adds the message to the thread's queue with `thread/queue/add`. This also works for a closed thread. Without a daemon, it runs `codex queue`, which stores the message the same way. [Codex queue](https://learn.chatgpt.com/docs/developer-commands#codex-queue)

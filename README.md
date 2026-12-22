@@ -1,8 +1,8 @@
 # Session Messaging
 
-**Messages between the Codex and Claude Code sessions that are open on your computer.**
+**Let your open Codex and Claude Code sessions ask each other.**
 
-Find the session that worked on a file, ask it a question, and get the answer back. There is nothing to start and nothing to join, so a computer restart has nothing to break.
+When several coding agents work on the same project, one of them often needs something that only another one knows. The code shows what changed. The session that changed it also knows why, and what comes next. Session Messaging finds that session, asks it, and brings back the answer, so you don't have to carry text from one window to the other.
 
 > **Codex asks the session that edited `src/router.ts`**
 >
@@ -12,7 +12,26 @@ Find the session that worked on a file, ask it a question, and get the answer ba
 >
 > No, it now takes an options object. The change is in the feature worktree.
 
+## Why not just use Claude Code's own messages?
+
+Claude Code can already [message your other Claude Code sessions](https://code.claude.com/docs/en/cross-session-messaging). That is enough if you only use Claude Code and know which session to ask.
+
+| | Claude Code's own messages | Session Messaging |
+| --- | --- | --- |
+| Sessions it reaches | Claude Code | Claude Code and Codex, in both directions |
+| How to find the right one | By name, folder, and state | Also by a file, a commit, or a topic that it worked on |
+| Unanswered questions | Not tracked | Listed, and with the hooks shown again after a compaction |
+| Other computers and the cloud | Yes, with Remote Control | No |
+
+**Asking the right session saves usage.** Every message is a prompt for the session that gets it, and it wakes a session that is idle. If you know which one to ask, one message is enough, and the others can go on with their work. The search itself uses no model: `who` only reads the logs on your computer.
+
+**It usually finds the right one.** In a test on one project, the right session came first for all 66 commits, for 60 of 66 files, and for 49 of 63 topics. [How this was tested](docs/architecture.md#finding-who-worked-on-something)
+
+You can use both. The [hooks](docs/usage.md#hooks) add the open Codex sessions to Claude's own list and tell Claude how to find the right session.
+
 ## Set up
+
+There is no server to start, and sessions don't have to join anything.
 
 You need Node.js 22 or newer on macOS or Linux, and [a recent version of Codex, Claude Code, or both](docs/usage.md#requirements).
 

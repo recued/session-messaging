@@ -2,7 +2,7 @@
   "name": "session-messaging",
   "version": "0.4.0",
   "type": "module",
-  "description": "Messages between open Codex and Claude Code sessions on one computer",
+  "description": "Find the open Codex or Claude Code session that worked on something, and ask it",
   "author": "Session Messaging contributors",
   "license": "MIT",
   "homepage": "https://github.com/recued/session-messaging#readme",
