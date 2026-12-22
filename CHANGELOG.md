@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0
+
+Agents asked every session because they could not see which one to ask. `who` finds the one that worked on a file, a commit, or a topic.
+
+### Before you update
+
+- If you use the hook, run `session-messaging hooks install` after the update. Claude Code gets a second one, and `doctor` tells you while it is missing.
+
+### Changes
+
+- Add `who`. It reads from the conversation logs which open sessions worked on something and when, and prints the command that asks the first one.
+- When Claude looks at its own list of sessions, add the open Codex sessions and how to find the right one.
+- Stay silent when the hook runs in a shell that has the environment of both clients. It used to print an error.
+
 ## 0.3.0
 
 Sessions no longer connect to a broker, so nothing has to be started or joined again after a computer restart.

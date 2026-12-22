@@ -50,6 +50,30 @@ A session is busy while it works on a turn. An idle session may still have a com
 
 **Titles.** The list shows the name that the client gave the session. `title 'Reviewing the pagination API'` replaces it with your own, up to 120 characters. `title --clear` returns to the client's name.
 
+### Find the right session
+
+`who` names the open sessions that worked on something, so that you can ask one of them and leave the others alone. The last line is the command that asks the first one.
+
+```sh
+session-messaging who src/router.ts
+```
+
+```text
+3f2a9c1b  Claude Code  Router implementation  edited it 12 minutes ago
+e2fe8d97  Codex        Plan the release       read it 26 hours ago
+Ask with: session-messaging send 3f2a9c1b 'TEXT' --ask
+```
+
+| What you have | Example | What counts |
+| --- | --- | --- |
+| Files or folders | `who src/router.ts` | Edits, reads, and commands that name them, in any worktree. |
+| A commit | `who 1a2b3c4`, `who HEAD` | The command that made the commit. If no open session ran it, earlier work on the files in the commit. |
+| A topic | `who release notes` | Prompts, answers, and commands that contain all the words. |
+
+The order is an estimate from how often and how recently each session worked on it. `who` reads this from the conversation logs, including those of subagents. It cannot see a file that a script changed without the command naming it.
+
+It searches the open sessions in the current project and says so if none of them worked on it. `--all` adds the other projects.
+
 ## Send messages
 
 Run these commands from the shell tool of an open session.
@@ -99,22 +123,29 @@ This applies to every local process that can write to the inbox, and a session t
 
 Add `--ask` to `send`, `broadcast`, or `reply` to mark the message as a question. `inbox` lists the questions that a session has not answered with `reply`. A question leaves the list after 7 days, or after 1 day if it was a broadcast.
 
-A long conversation is compacted from time to time, and the question can get lost in the summary. The hook shows open questions again after a compaction and when a session resumes:
+A long conversation is compacted from time to time, and the question can get lost in the summary. The [hooks](#hooks) show open questions again.
+
+## Hooks
 
 ```sh
 session-messaging hooks install
 ```
 
-It adds one `SessionStart` hook to `~/.claude/settings.json` and `~/.codex/hooks.json` and leaves your other settings alone.
+This adds hooks to `~/.claude/settings.json` and `~/.codex/hooks.json` and leaves your other settings alone.
 
-- **Claude Code** uses it in open sessions from their next compaction.
-- **Codex** asks you to review the hook when it starts next. It runs in sessions that you open after trusting it.
+| Client | When | What the hook adds to the conversation |
+| --- | --- | --- |
+| Both | A session resumes, or the client compacts it. | The questions that the session has not answered. |
+| Claude Code | Claude looks at its own list of sessions with `ListAgents`. | The open Codex sessions in the project, which that list leaves out, and how to find the right session with `who`. |
 
-`hooks remove` takes it out again. Without the package, the hook does nothing. Run `hooks install` again if you move this package or remove the Node.js version you installed it with. `doctor` tells you if the hook no longer works.
+- **Claude Code** uses them in open sessions without a restart.
+- **Codex** asks you to review its hook when it starts next. It runs in sessions that you open after trusting it.
+
+`hooks remove` takes them out again. Without the package, they do nothing. Run `hooks install` again if you move this package or remove the Node.js version you installed it with. `doctor` tells you if a hook is missing or no longer works.
 
 ## Check a setup with doctor
 
-`doctor` prints a JSON report with the client versions, the number of open sessions, the state of the hook, and whether other sessions can find the current one. It exits with code 1 if something needs attention, for example a session record that this version cannot read.
+`doctor` prints a JSON report with the client versions, the number of open sessions, the state of the hooks, and whether other sessions can find the current one. It exits with code 1 if something needs attention, for example a session record that this version cannot read.
 
 ## Troubleshooting
 
@@ -133,9 +164,9 @@ A message can have 8,000 characters. An exchange can have 8 replies, which stops
 
 ## Update or uninstall
 
-`npm install --global session-messaging@latest` updates the command. The hook keeps working.
+`npm install --global session-messaging@latest` updates the command. If you use the hooks, run `session-messaging hooks install` afterwards, because a new version can add one.
 
-To uninstall, remove the hook first:
+To uninstall, remove the hooks first:
 
 ```sh
 session-messaging hooks remove

@@ -18,6 +18,16 @@ flowchart LR
 
 A session's own ID comes from the environment that its client gives to shell commands.
 
+## Finding who worked on something
+
+`who` looks for tool calls in the logs of the open sessions: edits, reads, and shell commands. A call counts less the older it is, and an edit counts five times as much as another call. For a file, the text of the conversation and the output of tools do not count, because a file name often appears there without any work on the file.
+
+- **Files** are matched by their path inside the repository, so work in another worktree counts. A command can also use a shorter path, such as `src/index.ts` from inside a package. That only counts if the command or its folder names the rest.
+- **Commits** are matched by their message, which is part of the command that made them. If no session ran that command, the files of the commit decide.
+- **Topics** are matched in the conversation itself, without the messages that came from other sessions.
+
+The logs of a few busy sessions can have several GB. Four threads search their raw bytes and parse only the lines that contain the name.
+
 ## Delivery
 
 **Codex.** The command adds the message to the thread's queue with `thread/queue/add`. This also works for a closed thread. Without a daemon, it runs `codex queue`, which stores the message the same way. [Codex queue](https://learn.chatgpt.com/docs/developer-commands#codex-queue)
@@ -52,7 +62,7 @@ Everything runs as your operating-system user, and any program that runs as that
 
 ## What can change
 
-Claude Code does not document its session records, the body of an inbox message, or its log. `doctor` reports a record that lacks a field this version needs. The [package check](../CONTRIBUTING.md#package-checks) runs the whole exchange with real clients. Run it against each new client version.
+Claude Code does not document its session records or the body of an inbox message, and neither client documents its log. `doctor` reports a record that lacks a field this version needs. The [package check](../CONTRIBUTING.md#package-checks) runs the whole exchange with real clients. Run it against each new client version.
 
 ## Source layout
 
@@ -62,5 +72,6 @@ Claude Code does not document its session records, the body of an inbox message,
 | `src/claude.mjs`, `src/codex.mjs` | Open sessions, delivery, and logs of each client. |
 | `src/roster.mjs`, `src/projects.mjs` | The list of sessions, their titles, and their projects. |
 | `src/message.mjs`, `src/log.mjs` | The message format, and searching large conversation logs. |
-| `src/inbox.mjs`, `src/hooks.mjs` | Open questions, and the hook that shows them again. |
+| `src/who.mjs` | Who worked on a file, a commit, or a topic. |
+| `src/inbox.mjs`, `src/hooks.mjs` | Open questions, and installing the hooks. |
 | `src/doctor.mjs`, `src/manifest.mjs` | The setup report, and the version of this package. |

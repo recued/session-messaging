@@ -15,7 +15,7 @@ Read the [architecture guide](docs/architecture.md) before changing routing or d
 
 ## Package checks
 
-Run `npm run test:package` to build and install the tarball into a temporary npm prefix and check the installed CLI. `npm run test:package -- --native` also starts the Codex and Claude Code versions on your `PATH` with local model fixtures. They exchange messages, and each one has to show an open question again after a compaction. [Release workflow](docs/releasing.md)
+Run `npm run test:package` to build and install the tarball into a temporary npm prefix and check the installed CLI. `npm run test:package -- --native` also starts the Codex and Claude Code versions on your `PATH` with local model fixtures. They exchange messages, and each one has to show an open question again after a compaction. `who` has to find what each one wrote, and Claude has to see what the hook adds to `ListAgents`. [Release workflow](docs/releasing.md)
 
 ## Reports
 
