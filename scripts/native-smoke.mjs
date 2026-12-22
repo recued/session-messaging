@@ -1,5 +1,5 @@
 // Runs the installed CLI inside real Codex and Claude Code sessions. Local fixtures replace the
-// models, so each step is a shell command that the client itself executes.
+// models, so each step is a shell command or another tool call that the client itself executes.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -29,7 +29,7 @@ const claudeId = randomUUID();
 const processes = [];
 const logs = [];
 const requests = { codex: [], claude: [] };
-// Each step waits for a text in the conversation and then has the client run one command.
+// Each step waits for a text in the conversation and then has the client run one command or tool.
 const steps = { codex: [], claude: [] };
 
 function event(response, type, data) {
@@ -53,19 +53,18 @@ function codexResponse(res, body, command) {
 }
 
 function claudeResponse(res, command) {
+  const call = typeof command === 'string' ? { name: 'Bash', input: { command, description: 'Run the isolated package check' } } : command;
   const usage = { input_tokens: 10, output_tokens: 5 };
   const n = requests.claude.length;
   event(res, 'message_start', {
     message: { id: `msg_${n}`, type: 'message', role: 'assistant', content: [], model: 'claude-sonnet-4-5-20250929', stop_reason: null, stop_sequence: null, usage },
   });
-  event(res, 'content_block_start', { index: 0, content_block: command ? { type: 'tool_use', id: `toolu_${n}`, name: 'Bash', input: {} } : { type: 'text', text: '' } });
+  event(res, 'content_block_start', { index: 0, content_block: call ? { type: 'tool_use', id: `toolu_${n}`, name: call.name, input: {} } : { type: 'text', text: '' } });
   event(res, 'content_block_delta', {
-    index: 0, delta: command
-      ? { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'Run the isolated package check' }) }
-      : { type: 'text_delta', text: 'Fixture turn complete.' },
+    index: 0, delta: call ? { type: 'input_json_delta', partial_json: JSON.stringify(call.input) } : { type: 'text_delta', text: 'Fixture turn complete.' },
   });
   event(res, 'content_block_stop', { index: 0 });
-  event(res, 'message_delta', { delta: { stop_reason: command ? 'tool_use' : 'end_turn', stop_sequence: null }, usage });
+  event(res, 'message_delta', { delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null }, usage });
   event(res, 'message_stop', {});
 }
 
@@ -164,8 +163,8 @@ try {
   const prompt = (text) => codex.request('turn/start', { threadId: thread.id, input: [{ type: 'text', text, text_elements: [] }] });
   const claude = start('claude', [
     '-p', '--session-id', claudeId, '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-    '--setting-sources', 'user', '--permission-mode', 'dontAsk', '--allowedTools', 'Bash', '--tools', 'Bash',
-    '--model', 'claude-sonnet-4-5-20250929', '--settings', '{"crossSessionInbound":"accept","permissions":{"allow":["Bash"]}}',
+    '--setting-sources', 'user', '--permission-mode', 'dontAsk', '--tools', 'Bash,Write,ListAgents',
+    '--model', 'claude-sonnet-4-5-20250929', '--settings', '{"crossSessionInbound":"accept","permissions":{"allow":["Bash","Write","ListAgents"]}}',
   ], {
     ANTHROPIC_BASE_URL: base, ANTHROPIC_API_KEY: 'fixture-only', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1',
   });
@@ -191,12 +190,27 @@ try {
   assert.match(report, /^  delivered +Claude Code/);
   assert.ok(report.includes(answer));
 
-  // A question comes back after either client compacts the conversation, until it is answered.
-  const heading = 'Questions from other sessions that this session has not answered:';
+  // The logs of both clients show which session worked on a file.
+  const patch = "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: src/router.ts\n+export {};\n*** End Patch\nEOF";
+  steps.codex.push({ when: 'Add the router', run: () => patch });
+  await prompt('Add the router');
+  await waitFor(() => existsSync(join(temp, 'src/router.ts')), 'Codex to add the router');
+  steps.claude.push({ when: 'Add the router test', run: () => ({ name: 'Write', input: { file_path: join(temp, 'src/router.test.ts'), content: 'export {};' } }) });
+  tell('Add the router test');
+  await waitFor(() => existsSync(join(temp, 'src/router.test.ts')), 'Claude Code to add the router test');
   const claudeEnv = { CLAUDE_CODE_SESSION_ID: claudeId };
+  assert.match(await command(claudeEnv, 'who', 'src/router.ts'), /^\S+  Codex  .+  edited it 1 minute ago\nAsk with: session-messaging send \S+ 'TEXT' /);
+  assert.match(await command(claudeEnv, 'who', 'src/router.test.ts'), /^\S+  Claude Code  .+ \(this session\)  edited it 1 minute ago\n/);
+
   await command({}, 'hooks', 'install');
   // The open Claude Code session watches its settings file and needs a moment to notice.
   await delay(3_000);
+  steps.claude.push({ when: 'Whom can you ask?', run: () => ({ name: 'ListAgents', input: {} }) });
+  tell('Whom can you ask?');
+  await saw('claude', `run: session-messaging who PATH`);
+
+  // A question comes back after either client compacts the conversation, until it is answered.
+  const heading = 'Questions from other sessions that this session has not answered:';
   await command(codexEnv, 'send', claudeId, 'Can the fixture be renamed?', '--ask');
   await saw('claude', 'Can the fixture be renamed?');
   tell('/compact');

@@ -9,11 +9,15 @@ import { matchingLines } from '../src/log.mjs';
 import { fixture } from './fixture.mjs';
 
 const idIn = (text) => /[0-9a-f]{8}-\d[0-9a-z]{5}/.exec(text)[0];
+const gitIn = (folder) => (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', folder, ...args], { stdio: 'pipe', encoding: 'utf8' });
+const hoursAgo = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
+const claudeCall = (hours, name, input) => ({ timestamp: hoursAgo(hours), type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } });
+const codexCall = (hours, input) => ({ timestamp: hoursAgo(hours), type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', input } });
 
 suite('session messaging', { concurrency: 4 }, () => {
   test('lists the open sessions of a project without any setup', async (t) => {
     const { dir, cwd, cli, codex, claude } = await fixture(t);
-    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', cwd, ...args], { stdio: 'pipe' });
+    const git = gitIn(cwd);
     git('init');
     git('commit', '--allow-empty', '-m', 'start');
     git('worktree', 'add', join(dir, 'feature'));
@@ -183,6 +187,105 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.equal(recipient.received.length, 0);
   });
 
+  test('names the sessions that worked on a file', async (t) => {
+    const { dir, cwd, cli, codex, claude } = await fixture(t);
+    gitIn(cwd)('init');
+    const file = 'packages/api/src/index.ts';
+    const [me, bystander] = [await codex(), await claude()];
+    // The same file in another worktree, and a path from a folder closer to it.
+    const editor = await claude({ name: 'Router implementation' });
+    await editor.write(claudeCall(3, 'Edit', { file_path: join(dir, 'feature', file) }));
+    await editor.write(claudeCall(0.2, 'Bash', { command: 'cd packages/api && node --test src/index.ts' }));
+    const patcher = await codex({ name: 'Plan the release' });
+    await patcher.write(codexCall(5, `text(await tools.apply_patch("*** Begin Patch\\n*** Update File: ${file}\\n@@"))`));
+    await patcher.write(codexCall(4.9, `text(await tools.exec_command({cmd:"cat ${file}"}))`));
+    const reader = await claude();
+    await mkdir(reader.log.replace('.jsonl', '/subagents'), { recursive: true });
+    await writeFile(reader.log.replace('.jsonl', '/subagents/agent-1.jsonl'), JSON.stringify(claudeCall(50, 'Read', { file_path: join(cwd, file) })));
+    // Other files with a similar path, and messages about this one, are not work on it.
+    for (const command of [
+      'cd packages/web && cat src/index.ts', `cat ${file}x ${file}.bak old-${file}`, `session-messaging send ${me.short} 'Who owns ${file}?'`, `cli.mjs who ${file}`,
+    ]) await bystander.write(claudeCall(0, 'Bash', { command }));
+    await bystander.write(claudeCall(0, 'SendMessage', { to: 'x', message: `Who owns ${file}?` }));
+    await bystander.write({ type: 'user', message: { content: `Somebody changed ${file}.` } });
+
+    const { stdout } = await cli(me, 'who', file);
+    assert.deepEqual(stdout.split('\n').slice(0, 3), [
+      `${editor.short}  Claude Code  Router implementation  edited it 3 hours ago, used it 12 minutes ago`,
+      `${patcher.short}  Codex        Plan the release       edited it 5 hours ago`,
+      `${reader.short}  Claude Code  (no title)             read it 2 days ago`,
+    ]);
+    assert.match(stdout, new RegExp(`\\nAsk with: \\S+ send ${editor.short} 'TEXT' --ask\\n$`));
+    await mkdir(join(cwd, 'packages/web'), { recursive: true });
+    assert.match((await cli(me, 'who', 'packages/web')).stdout, new RegExp(`^${bystander.short}  Claude Code  \\(no title\\)  used it 1 minute ago\\nAsk`));
+    assert.match((await cli(me, 'who', '.')).stderr, /~\/work is a whole project\. Name a file or a folder in it/);
+    for (const session of await Promise.all(Array.from({ length: 4 }, () => codex()))) await session.write(codexCall(90, `cat ${file}`));
+    assert.match((await cli(me, 'who', file)).stdout, /^(?:.+ ago\n){5}2 more sessions did less with it\.\nAsk with: /);
+  });
+
+  test('names the session that made a commit', async (t) => {
+    const { cwd, cli, codex, claude } = await fixture(t);
+    const git = gitIn(cwd);
+    git('init');
+    await mkdir(join(cwd, 'src'));
+    await writeFile(join(cwd, 'src/router.ts'), '');
+    git('add', '.');
+    git('commit', '--date', hoursAgo(48), '-m', 'Fix "router" tests');
+    const [me, user] = [await codex(), await codex()];
+    await user.write(codexCall(1, 'text(await tools.exec_command({cmd:"echo Fix && echo tests >> src/router.ts"}))'));
+    // Without the commit command in any log, the files of the commit are the best hint.
+    assert.match((await cli(me, 'who', 'HEAD')).stdout, new RegExp(`^${user.short}  Codex        \\(no title\\)  used its files 1 hour ago\\nAsk`));
+
+    const [author, rebaser] = [await claude(), await claude()];
+    await author.write(claudeCall(48, 'Bash', { command: 'git commit -m "Fix \\"router\\" tests"' }));
+    await rebaser.write(claudeCall(1, 'Bash', { command: "git commit --amend -m 'Fix \"router\" tests'" }));
+    await user.write(codexCall(-1, 'text(await tools.exec_command({cmd:"git commit -m \'Fix \\"router\\" tests again\'"}))'));
+    const { stdout } = await cli(me, 'who', git('rev-parse', '--short', 'HEAD').trim());
+    assert.deepEqual(stdout.split('\n').slice(0, 2), [
+      `${author.short}  Claude Code  (no title)  committed it 2 days ago`, `${rebaser.short}  Claude Code  (no title)  committed it 1 hour ago`,
+    ]);
+    assert.ok(!stdout.includes(user.short), 'this session committed later');
+  });
+
+  test('names the sessions that worked on a topic, or says that there are none', async (t) => {
+    const { dir, cwd, cli, codex, claude } = await fixture(t);
+    await mkdir(join(dir, 'other'));
+    const me = await claude({ name: 'Ask around' });
+    const [planner, reviewer] = [await codex(), await claude()];
+    const elsewhere = await claude({ folder: join(dir, 'other') });
+    await codexReads(planner, '', 'Plan the Released API');
+    await reviewer.write({ type: 'user', message: { content: 'The api has a prerelease' } });
+    await cli(planner, 'send', reviewer.short, 'Who plans the API release?');
+    await reviewer.write({ type: 'user', message: { content: reviewer.received[0] } });
+    await elsewhere.write({ type: 'user', message: { content: 'Release the API' } });
+    assert.match((await cli(me, 'who', 'api', 'release')).stdout, new RegExp(`^${planner.short}  Codex        \\(no title\\)  mentioned it 1 minute ago\\nAsk with`));
+    assert.match((await cli(me, 'who', 'api release', '--all')).stdout, new RegExp(`(^|\\n)${elsewhere.short}  Claude Code  \\(no title\\)  mentioned it`));
+
+    await writeFile(join(cwd, 'notes.md'), '');
+    const nobody = await cli(me, 'who', 'notes.md');
+    assert.deepEqual(nobody, { code: 0, stderr: '', stdout: 'No open session in ~/work worked on notes.md.\n1 open session in other projects. Add --all to search them too.\n' });
+    await me.write(claudeCall(0, 'Write', { file_path: join(cwd, 'notes.md'), content: '' }));
+    assert.match((await cli(me, 'who', 'notes.md')).stdout, new RegExp(`^${me.short}  Claude Code  Ask around \\(this session\\)  edited it 1 minute ago\\nNo other open session in ~/work worked on notes\\.md\\.\\n`));
+    assert.match((await cli(me, 'who', ' ')).stderr, /Use who PATH, who COMMIT, or who WORDS/);
+  });
+
+  test('adds the Codex sessions to the session list of Claude Code', async (t) => {
+    const { dir, cli, codex, claude } = await fixture(t);
+    await mkdir(join(dir, 'other'));
+    const me = await claude();
+    const list = async () => {
+      const { stdout } = await cli({ input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'ListAgents', session_id: me.id }) }, 'hooks', 'run');
+      const { hookEventName, additionalContext } = JSON.parse(stdout).hookSpecificOutput;
+      assert.equal(hookEventName, 'PostToolUse');
+      return additionalContext;
+    };
+    await codex({ folder: join(dir, 'other') });
+    await codex({ source: 'exec' });
+    assert.match(await list(), /^To find out which session worked on a file, .+ run: \S+ who PATH, .+$/);
+    const peer = await codex({ name: 'Plan the release' });
+    assert.match(await list(), new RegExp(`\\nThis list leaves out 1 open Codex session in this project:\\n  Codex ${peer.short} "Plan the release"\\nTo write to one, run: \\S+ send ID 'TEXT'$`));
+  });
+
   test('keeps a question open until the session answers it', async (t) => {
     const { cli, codex, claude } = await fixture(t);
     const [asker, other] = [await codex({ name: 'Plan the release' }), await codex()];
@@ -230,6 +333,8 @@ suite('session messaging', { concurrency: 4 }, () => {
     for (const input of ['', '{}', JSON.stringify({ session_id: 'x', transcript_path: '/nowhere' })]) {
       assert.deepEqual(await cli({ input }, 'hooks', 'run'), { code: 0, stdout: '', stderr: '' });
     }
+    // One client can start the other, and then the shell has the environment of both.
+    assert.equal((await cli({ input: '{}', env: { CODEX_THREAD_ID: 'a', CLAUDE_CODE_SESSION_ID: 'b' } }, 'hooks', 'run')).code, 0);
   });
 
   test('installs and removes its hook without touching other settings', async (t) => {
@@ -247,6 +352,7 @@ suite('session messaging', { concurrency: 4 }, () => {
     const settings = JSON.parse(await readFile(claudeSettings, 'utf8'));
     const [first, { matcher, hooks: [{ command }] }] = settings.hooks.SessionStart;
     assert.deepEqual([first, matcher, Object.keys(settings)], [{ hooks: [other] }, 'resume|compact', ['model', 'hooks', 'z']]);
+    assert.deepEqual(settings.hooks.PostToolUse, [{ matcher: 'ListAgents', hooks: [{ type: 'command', command, timeout: 10 }] }]);
     assert.ok((await lstat(claudeSettings)).isSymbolicLink());
     assert.equal((await stat(dotfile)).mode & 0o777, 0o600);
     assert.equal(execFileSync('sh', ['-c', command], { input: '{}', encoding: 'utf8' }), '');
@@ -257,6 +363,13 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.match((await cli(undefined, 'hooks', 'install')).stdout, /already installed.+\n.+already installed/);
     const { clients } = JSON.parse((await cli(undefined, 'doctor')).stdout);
     assert.deepEqual([clients.claude.hook, clients.codex.hook], ['installed', 'installed']);
+
+    // Version 0.3 used only the first event.
+    const { PostToolUse, ...before } = settings.hooks;
+    await writeFile(dotfile, JSON.stringify({ ...settings, hooks: before }));
+    assert.match((await cli(undefined, 'doctor')).stdout, /"hook": "installed by an older version\. Run hooks install again\."/);
+    assert.match((await cli(undefined, 'hooks', 'install')).stdout, /^Claude Code: installed in .+\nCodex: already installed/);
+    assert.deepEqual(JSON.parse(await readFile(dotfile, 'utf8')), settings);
 
     await cli(undefined, 'hooks', 'remove');
     assert.equal(await readFile(claudeSettings, 'utf8'), original);
@@ -374,12 +487,11 @@ suite('session messaging', { concurrency: 4 }, () => {
     // The marker crosses the end of the first chunk.
     const before = 'x'.repeat(chunk - 100_000 - 4);
     await writeFile(path, `${before}\n${target}\n${'y'.repeat(1_000)}\nlast OTHER line`);
-    assert.deepEqual(matchingLines(path, ['MARKER', 'OTHER']), [target, 'last OTHER line']);
-    assert.deepEqual(matchingLines(path, ['MARKER'], chunk + 200_000), []);
+    assert.deepEqual([...matchingLines(path, ['MARKER', 'OTHER'])], [target, 'last OTHER line']);
+    assert.deepEqual([...matchingLines(path, ['MARKER'], chunk + 200_000)], []);
   });
 });
 
 async function codexReads(session, _, text) {
-  const line = { timestamp: new Date().toISOString(), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } };
-  await writeFile(session.log, `${JSON.stringify(line)}\n`, { flag: 'a' });
+  await session.write({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
 }

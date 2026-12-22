@@ -8,12 +8,12 @@ const run = promisify(execFile);
 
 export const settingsHome = () => join(homedir(), '.session-messaging');
 
-function inside(folder, path) {
+export function inside(folder, path) {
   const route = relative(folder, path);
   return route !== '..' && !route.startsWith('../') && !isAbsolute(route);
 }
 
-function real(path) {
+export function real(path) {
   try {
     return realpathSync.native(path); // On macOS, a folder can be typed in another case than it has.
   } catch {
@@ -43,12 +43,16 @@ function configuredFolders() {
   }
 }
 
-async function repositoryOf(folder) {
+export async function git(folder, ...args) {
   // Git sets GIT_DIR for the commands it runs, such as hooks. It would name one repository for every folder.
   const { GIT_DIR, GIT_COMMON_DIR, GIT_WORK_TREE, ...env } = process.env;
+  const { stdout } = await run('git', ['-C', folder, ...args], { env, timeout: 5_000, maxBuffer: 16 << 20 });
+  return stdout.trim();
+}
+
+async function repositoryOf(folder) {
   try {
-    const { stdout } = await run('git', ['-C', folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { env, timeout: 2_000 });
-    const directory = real(stdout.trim());
+    const directory = real(await git(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
     return basename(directory) === '.git' ? dirname(directory) : directory;
   } catch {
     return folder;

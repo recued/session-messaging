@@ -25,34 +25,40 @@ function lineEnd(fd, position, size) {
   return size;
 }
 
-// Returns the lines of a client's conversation log that contain any of the markers. A log can
-// pass 1 GB, so this searches the raw bytes and decodes only the lines that match.
-export function matchingLines(path, markers, from = 0) {
+// Returns where in a chunk the markers are, with at most one place per marker and line.
+function hitsIn(chunk, needles) {
+  const hits = [];
+  for (const needle of needles) {
+    for (let at = chunk.indexOf(needle); at !== -1; at = chunk.indexOf(needle, at)) {
+      hits.push(at);
+      at = chunk.indexOf(NEWLINE, at);
+      if (at === -1) break;
+    }
+  }
+  return hits.sort((a, b) => a - b);
+}
+
+// Finds the lines of a client's conversation log that contain any of the markers. A log can pass
+// 1 GB, so this searches the raw bytes and decodes only the lines that match, one at a time.
+export function* matchingLines(path, markers, from = 0) {
   const needles = markers.map((marker) => Buffer.from(marker));
   const overlap = Math.max(...needles.map(({ length }) => length)) - 1;
   const fd = openSync(path, 'r');
   try {
     const { size } = fstatSync(fd);
     const chunk = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, Math.max(size - from, overlap + 1)));
-    const hits = [];
-    for (let start = from; start < size; start += chunk.length - overlap) {
-      const view = chunk.subarray(0, readSync(fd, chunk, 0, chunk.length, start));
-      for (const needle of needles) {
-        for (let at = view.indexOf(needle); at !== -1; at = view.indexOf(needle, at + 1)) hits.push(start + at);
+    let end = 0;
+    for (let position = from; position < size; position += chunk.length - overlap) {
+      const length = readSync(fd, chunk, 0, chunk.length, position);
+      for (const hit of hitsIn(chunk.subarray(0, length), needles)) {
+        if (position + hit < end) continue;
+        const start = lineStart(fd, position + hit);
+        end = lineEnd(fd, position + hit, size);
+        const line = Buffer.allocUnsafe(end - start);
+        readSync(fd, line, 0, line.length, start);
+        yield line.toString('utf8');
       }
     }
-
-    const lines = [];
-    let end = 0;
-    for (const hit of hits.sort((a, b) => a - b)) {
-      if (hit < end) continue;
-      const start = lineStart(fd, hit);
-      end = lineEnd(fd, hit, size);
-      const line = Buffer.allocUnsafe(end - start);
-      readSync(fd, line, 0, line.length, start);
-      lines.push(line.toString('utf8'));
-    }
-    return lines;
   } finally {
     closeSync(fd);
   }
@@ -63,7 +69,7 @@ function* strings(value) {
   else if (value && typeof value === 'object') for (const child of Object.values(value)) yield* strings(child);
 }
 
-export function* textsIn(lines) {
+export function* entriesIn(lines) {
   for (const line of lines) {
     let entry;
     try {
@@ -71,6 +77,12 @@ export function* textsIn(lines) {
     } catch {
       continue; // The client is still writing this line.
     }
+    yield entry;
+  }
+}
+
+export function* textsIn(lines) {
+  for (const entry of entriesIn(lines)) {
     for (const text of strings(entry)) yield { text, at: Date.parse(entry.timestamp) };
   }
 }

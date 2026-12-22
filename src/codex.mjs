@@ -118,6 +118,17 @@ export function codexLog(id) {
   return name ? { id: /([0-9a-f]{8}-[0-9a-f-]{27})\.jsonl/.exec(name)[1], path: join(directory, name) } : undefined;
 }
 
+// Returns what an entry of a log says and does. Codex edits files with patches, which can be part of
+// a longer command.
+export function codexWork({ type, payload }) {
+  if (type !== 'response_item') return [];
+  if (payload.type === 'message') return payload.role === 'developer' ? [] : (payload.content ?? []).map(({ text }) => ({ sign: 'mentioned', text }));
+  const text = payload.input ?? payload.arguments;
+  if (typeof text !== 'string') return [];
+  const patched = [...text.matchAll(/\*\*\* (?:Update|Add|Delete) File: (.+?)(?=\\n|\n|$)/g)];
+  return [{ sign: 'used', text }, ...patched.map(([, path]) => ({ sign: 'edited', path, text }))];
+}
+
 // Codex keeps queued messages itself. A closed thread reads them when it is opened again.
 export async function sendToCodex(connection, threadId, content) {
   if (connection) {

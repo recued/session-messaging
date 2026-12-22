@@ -13,6 +13,12 @@ export const shortId = (id) => id.slice(-8);
 
 export const cut = (text, length) => (text?.length > length ? `${text.slice(0, length - 1)}…` : text);
 
+export function age(at) {
+  const minutes = Math.max(1, Math.round((Date.now() - at) / 60_000));
+  const [number, unit] = minutes < 60 ? [minutes, 'minute'] : minutes < 2_880 ? [Math.round(minutes / 60), 'hour'] : [Math.round(minutes / 1_440), 'day'];
+  return `${number} ${unit}${number === 1 ? '' : 's'} ago`;
+}
+
 // A message ID names its sender and its place in a chain of replies. The recipient can answer
 // without a registry of past messages.
 export function newMessageId(sender, depth = 0) {

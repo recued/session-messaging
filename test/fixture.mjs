@@ -20,6 +20,8 @@ case "$1 $2" in
 esac
 `;
 
+const writeTo = (log) => (line) => appendFile(log, `${JSON.stringify({ timestamp: new Date().toISOString(), ...line })}\n`);
+
 // A home folder with fake clients that publish sessions and take messages the way the real ones do.
 export async function fixture(t) {
   const dir = await realpath(await mkdtemp('/tmp/session-messaging-test-'));
@@ -70,7 +72,7 @@ export async function fixture(t) {
     const log = join(codexLogs, `rollout-2026-01-02T03-04-05-${id}.jsonl${closed ? '.zst' : ''}`);
     await writeFile(log, '');
     threads.push({ id, cwd: folder, name, preview: '', status: { type: busy ? 'active' : 'idle' }, source: 'cli', closed, ...thread });
-    return { id, short: id.slice(-8), log, env: { CODEX_THREAD_ID: id } };
+    return { id, short: id.slice(-8), log, write: writeTo(log), env: { CODEX_THREAD_ID: id } };
   }
 
   async function claude({ id = randomUUID(), folder = cwd, status = 'busy', inbound = 'accept', running = true, ...record } = {}) {
@@ -80,7 +82,7 @@ export async function fixture(t) {
     cleanups.push(() => process.kill('SIGKILL'));
     const inbox = join(dir, `${process.pid}.sock`);
     const received = [];
-    const session = { id, short: id.slice(-8), log, received, inbound, env: { CLAUDE_CODE_SESSION_ID: id } };
+    const session = { id, short: id.slice(-8), log, write: writeTo(log), received, inbound, env: { CLAUDE_CODE_SESSION_ID: id } };
     const server = createSocketServer((client) => {
       let data = '';
       client.setEncoding('utf8').on('data', (chunk) => { data += chunk; });
@@ -99,7 +101,6 @@ export async function fixture(t) {
     server.listen(inbox);
     await once(server, 'listening');
     cleanups.push(() => server.close());
-    session.write = (line) => appendFile(log, `${JSON.stringify({ timestamp: new Date().toISOString(), ...line })}\n`);
     session.record = (changes) => writeFile(join(claudeRecords, `${process.pid}.json`), JSON.stringify({
       pid: process.pid, sessionId: id, cwd: folder, startedAt: Date.now(), updatedAt: Date.now(), version: '2.0.0',
       kind: 'interactive', entrypoint: 'cli', status, messagingSocketPath: inbox, ...record, ...changes,

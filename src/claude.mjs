@@ -92,6 +92,29 @@ export function claudeLog(id) {
   return logs.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 }
 
+// Finds the logs of a session and of its subagents, whose work belongs to it.
+export function claudeLogs(id) {
+  const log = claudeLog(id);
+  if (!log) return [];
+  const folder = log.replace(/\.jsonl$/, '/subagents');
+  const subagents = existsSync(folder) ? readdirSync(folder, { recursive: true }).filter((file) => file.endsWith('.jsonl')) : [];
+  return [log, ...subagents.map((file) => join(folder, file))];
+}
+
+// Returns what an entry of a log says and does. A shell command can also change a file, and only the
+// editing tools say that they do.
+export function claudeWork({ type, message, isMeta }) {
+  if (isMeta || !['assistant', 'user'].includes(type)) return [];
+  if (typeof message?.content === 'string') return [{ sign: 'mentioned', text: message.content }];
+  return (message?.content ?? []).flatMap(({ type: part, text, name, input = {} }) => {
+    if (part === 'text') return [{ sign: 'mentioned', text }];
+    // A message to another session about a file is not work on it.
+    if (part !== 'tool_use' || name === 'SendMessage') return [];
+    const path = input.file_path ?? input.notebook_path;
+    return [{ sign: !path ? 'used' : name === 'Read' ? 'read' : 'edited', path, text: typeof input.command === 'string' ? input.command : JSON.stringify(input) }];
+  });
+}
+
 function writeToInbox({ inbox, file, id }, content) {
   // The body of an inbox message is not documented. This is the form Claude Code accepts.
   const frame = { type: 'user', message: { role: 'user', content } };
@@ -116,7 +139,7 @@ function writeToInbox({ inbox, file, id }, content) {
 // Claude Code does not answer on the inbox. Its log shows the whole message once the conversation
 // has it, and only a preview while the message waits for the user's approval.
 export function claudeReceipt(log, session, messageId, from = 0) {
-  const lines = matchingLines(log, [messageId], from);
+  const lines = [...matchingLines(log, [messageId], from)];
   if (lines.some((line) => line.includes(addressedTo(session)))) return 'delivered';
   return lines.length ? 'held' : undefined;
 }
