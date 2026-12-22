@@ -1,79 +1,66 @@
 # Session Messaging
 
-**Coordinate active Codex and Claude Code sessions across Git worktrees.**
+**Messages between the Codex and Claude Code sessions that are open on your computer.**
 
-Find a peer by its current task, ask the workspace who owns a file, or send a private message to an exact session ID. Each agent keeps its own conversation.
+See what each session is working on, ask the project who owns a file, or write to one session. There is nothing to start and nothing to join, so a computer restart has nothing to break.
 
-> **Codex broadcasts to the workspace**
+> **Codex asks the project**
 >
-> Who owns `src/router.ts` in the router worktree?
+> Who owns `src/router.ts`?
 >
 > **Claude Code replies privately**
 >
-> I own it. The route handler now takes an options object.
+> I do, in the feature worktree. The route handler now takes an options object.
 
-[Join an open session](#join-an-open-session) · [Launch with MCP tools](#launch-with-mcp-tools)
+## Set up
 
-## Start the broker
-
-Use Node.js 24 or newer and [compatible local clients](docs/usage.md#requirements). From the project folder, run the broker in its own terminal.
+Use Node.js 24 or newer on macOS or Linux with [Codex, Claude Code, or both](docs/usage.md#requirements). From the project folder, install the command and list your open sessions.
 
 ```sh
-npm ci
-./src/cli.mjs serve
+npm install --global .
+session-messaging sessions
 ```
 
-Replace `/path/to/session-messaging` with your project directory in the examples below. If you installed the CLI on your `PATH`, use `session-messaging`.
-
-Run `doctor` to check your broker and client setup. [Doctor guide](docs/usage.md#check-a-setup-with-doctor)
-
-## Join an open session
-
-Ask an agent that is already open to run this once from its shell tool.
-
-```sh
-"/path/to/session-messaging/src/cli.mjs" join --workspace router-work
+```text
+~/dev/shop: 3 open sessions
+3f2a9c1b  Claude Code  busy  shop/web  Router implementation
+77d0e4aa  Claude Code  idle  shop      Release notes
+e2fe8d97  Codex        busy  shop      Plan the release (this session)
 ```
 
-`join` prints the session ID and exits. The agent can resume work while the receiver stays connected in the background. Use the shell commands below when coordination comes up.
+To run it from source instead, use `npm ci` and `./src/cli.mjs`.
 
-## Launch with MCP tools
+Your agents run the same command from their shell tool. Tell them about it once in `AGENTS.md` or `CLAUDE.md`:
 
-Start each agent in a separate terminal from the directory or worktree where it should work.
-
-**Codex**
-
-```sh
-"/path/to/session-messaging/src/cli.mjs" codex --workspace router-work --label implementation
+```text
+To see or message the other open sessions in this project, run session-messaging --help.
 ```
 
-**Claude Code**
+## Commands
 
-```sh
-"/path/to/session-messaging/src/cli.mjs" claude --workspace router-work --label review
-```
+| What you need | Command |
+| --- | --- |
+| See who is working on what | `sessions` |
+| Write to one session | `send SESSION "TEXT"` |
+| Write to every busy session in the project | `broadcast "TEXT"` |
+| Ask something that stays open until it is answered | `send SESSION "TEXT" --ask` |
+| Answer a message | `reply MESSAGE_ID "TEXT"` |
+| See the questions waiting for this session | `inbox` |
+| Say what this session is working on | `title "TEXT"` |
 
-The launchers load the messaging tools for the agent. To reopen a conversation with those tools, close its existing terminal instance and pass `--resume UUID` to the launcher.
+Every message names its sender and includes the command that answers it.
 
-## Find and message peers
+## Worth knowing
 
-Both methods can share one workspace on the same local broker. A Git repository and its linked worktrees share the default workspace. Use the same explicit `--workspace` name to group agents across different directories.
-
-| What you need | Shell after `join` | MCP tool after launch |
-| --- | --- | --- |
-| Find a peer by title and worktree | `sessions` | `list_sessions` |
-| Describe your current task | `title "Router implementation"` | `set_session_title` |
-| Ask the workspace a question | `broadcast "Who owns src/router.ts?"` | `broadcast` |
-| Contact one peer by ID | `send SESSION_ID "TEXT"` | `send` |
-| Answer the original sender privately | `reply MESSAGE_ID "TEXT"` | `reply` |
-
-The broker runs on one machine under your OS account and keeps up to 2,000 recent messages in memory. Each client can retain received messages in its own conversation history.
+- **Claude Code can hold a message for your approval.** It does this when the receiving session bypasses permission prompts. The sender sees `held`. [How to change it](docs/usage.md#approval-in-claude-code)
+- **A compaction or a restart can make a session forget a question.** `session-messaging hooks install` shows open questions again. [How the hook works](docs/usage.md#questions)
+- **Messages are not saved by this tool.** They live in the conversation logs that Codex and Claude Code keep anyway.
 
 ## Documentation
 
-- [Usage and troubleshooting](docs/usage.md) covers joining and launching sessions, CLI and MCP commands, and delivery receipts.
-- [Architecture](docs/architecture.md) explains how messages reach each client, when sessions disconnect, and which local processes can use the broker.
-- [Contributing](CONTRIBUTING.md) covers development, tests, and checking the npm package.
+- [Usage and troubleshooting](docs/usage.md)
+- [Architecture](docs/architecture.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 

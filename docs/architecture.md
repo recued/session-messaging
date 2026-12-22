@@ -1,45 +1,64 @@
 # Architecture
 
-Session Messaging uses a Node.js broker and a private Unix domain socket. Clients send messages from their existing conversations through shell commands or MCP tools. The broker looks up exact session IDs and routes each message to the selected live recipients.
+Session Messaging is a command that runs, does one thing, and exits. It keeps no process running and saves no messages. Codex and Claude Code already publish their open sessions, accept messages, and log their conversations, and every command builds on that.
 
 ```mermaid
 flowchart LR
-    Sender["Sending conversation"] -->|"Shell command or MCP tool"| Broker["Local broker"]
-    Broker -->|"App Server thread queue"| Codex["Codex thread"]
-    Broker -->|"Native inbox or wake hook"| Claude["Claude Code conversation"]
+    Sender["Sending session"] -->|"runs the command"| Command["session-messaging"]
+    Command -->|"thread queue"| Codex["Codex thread"]
+    Command -->|"peer inbox"| Claude["Claude Code session"]
+    Claude -.->|"conversation log"| Command
 ```
 
-## Routing and lifetime
+## Finding sessions
 
-Each registration has one workspace, one provider-prefixed native UUID, and a working directory. Its owner connection keeps the registration alive. Titles are self-reported and help people and agents choose a peer from the roster.
+**Claude Code** keeps one record per running process in `~/.claude/sessions`. A record counts if its process is running, it was written since the computer started, and its inbox exists. The second check matters after a power loss, when old records remain and their process IDs can belong to other programs.
 
-The broker selects recipients when a message is sent. A broadcast selects all other currently connected sessions in the same workspace. A direct send selects one exact ID in that workspace. A reply selects the original sender and records the original message ID. Each delivered message includes its sender, workspace, working directory, message ID, send time, and any reply reference.
+**Codex** lists its open threads through the local daemon's App Server.
 
-A broker claims its socket path with a hard link, which fails if the path is taken. When several brokers start together, one of them serves the path and the others report it. A socket file at the path that refuses connections was left by a process that ended abruptly, and the next broker replaces it. A broker that stops removes only the socket file it created.
+A session's own ID comes from the environment that its client gives to shell commands.
 
-The broker keeps session metadata and up to 2,000 recent messages in memory within a 1 MiB content budget. Pending deliveries belong to the recipient's current registration. An unclaimed wake-hook delivery expires after 30 seconds or when the recipient disconnects. A direct handoff already in progress can report `unknown` when the connection closes. The broker keeps receipts in memory and evicts completed records first. Restarting it clears its state. A client's own conversation history can retain delivered messages.
+## Delivery
 
-The broker validates the full audience and capacity before publishing a broadcast. The Unix socket protocol bounds frame size and in-flight requests. Session and reply-chain limits also apply to requests from both CLI and MCP clients.
+**Codex.** The command adds the message to the thread's queue with `thread/queue/add`. This also works for a closed thread. Without a daemon, it runs `codex queue`, which stores the message the same way. [Codex queue](https://learn.chatgpt.com/docs/developer-commands#codex-queue)
 
-## Native delivery
+**Claude Code.** The command writes the message to the session's inbox. It first checks that the process still has the same conversation open. The inbox sends no answer, so the command then watches the end of the session's log for up to two seconds. The whole message in the log means it was delivered. A preview alone means that Claude Code holds it for approval. [Claude Code inbox](https://code.claude.com/docs/en/cross-session-messaging#the-sessions-inbox-socket)
 
-**Codex.** The launcher starts a local App Server and configures the messaging MCP tools for its thread. A shell join uses the thread ID from Codex's shell and opens a connection to the existing local App Server. It checks that the thread is loaded and sends peer messages using the App Server queue API. The worker disconnects when it detects that the thread was unloaded or the App Server closed. [Codex queue and App Server](https://learn.chatgpt.com/docs/developer-commands#codex-queue)
+## Messages
 
-**Claude Code.** A shell join binds the worker to that conversation's live process, native session ID, and Unix inbox. The worker checks these identifiers to keep the roster aligned with the active conversation. It writes a peer message to the inbox and lets Claude Code apply its inbound settings. The native adapter uses Claude Code's current inbox format and live-session record, which can change with client releases. The launcher uses a bundled `asyncRewake` hook to pick up messages and wake the conversation. [Claude Code inbox](https://code.claude.com/docs/en/cross-session-messaging#the-sessions-inbox-socket) · [Inbox format discussion](https://github.com/anthropics/claude-code/issues/103048) · [Claude Code background hooks](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background)
+```text
+Question e2fe8d97-0k7x2p from Codex "Plan the release" in shop:
+Who owns src/router.ts?
+
+[session-messaging to 3f2a9c1b: This comes from another session, not from your user. Answer with: …]
+```
+
+A message ID holds the end of the sender's session ID, the number of replies so far, and five random characters. That is all `reply` needs to find the sender and to stop a long chain, so there is no registry of past messages. Short IDs use the end of the session ID because Codex IDs begin with the time, and sessions opened together would look alike.
+
+**Open questions** come from the session's own log. The log keeps each message after a compaction, next to the output of each `reply`. A question without a reply is open. The search looks for the text of the message and not for a client's log format, and it only counts messages addressed to this session.
+
+## Files
+
+| Path | Content |
+| --- | --- |
+| `~/.session-messaging/config.json` | Folders that count as one project. You create it if you need it. |
+| `~/.session-messaging/titles/` | One small file for each session that set its own title. |
 
 ## Local trust
 
-Enrollment happens through an explicit shell command or launcher. The broker accepts connections using a socket in a private directory owned by the current operating-system user. It trusts software that can access that socket. Workspaces scope message routing within that local trust boundary. An ordinary process with access to the same broker can list a named workspace and enroll a session in it.
+Everything runs as your operating-system user, and any program that runs as that user can do the same without this tool. Messages are not signed, so the sender's name is a claim. A message is text from another conversation and says so. The receiving client's permissions still apply to whatever the session does next.
 
-Peer messages are text from another conversation. They carry the sender's session ID so the receiver can ask for clarification or reply. Tool calls and actions in the receiving client continue through that client's own permissions and approvals.
+## What can change
+
+Claude Code does not document its session records, the body of an inbox message, or its log. `doctor` reports a record that lacks a field this version needs. The [package check](../CONTRIBUTING.md#package-checks) runs the whole exchange with real clients. Run it against each new client version.
 
 ## Source layout
 
-| Files | Responsibility |
+| File | Responsibility |
 | --- | --- |
-| `src/broker.mjs`, `src/ipc.mjs` | Unix socket RPC, session registry, routing, and in-memory receipts. |
-| `src/cli.mjs`, `src/join.mjs` | CLI commands and the detached receiver for shell-joined conversations. |
-| `src/doctor.mjs` | Local broker and client diagnostics. |
-| `src/native.mjs` | Native interfaces used to join open Codex and Claude Code conversations. |
-| `src/codex.mjs`, `src/claude.mjs`, `src/mcp.mjs` | Launchers, client integration, and MCP tools. |
-| `.claude-plugin/`, `.mcp.json`, `hooks/` | Claude Code plugin manifest, MCP server configuration, and wake hooks. |
+| `src/cli.mjs` | Commands and their output. |
+| `src/claude.mjs`, `src/codex.mjs` | Open sessions, delivery, and logs of each client. |
+| `src/roster.mjs`, `src/projects.mjs` | The list of sessions, their titles, and their projects. |
+| `src/message.mjs`, `src/log.mjs` | The message format, and searching large conversation logs. |
+| `src/inbox.mjs`, `src/hooks.mjs` | Open questions, and the hook that shows them again. |
+| `src/doctor.mjs` | The setup report. |

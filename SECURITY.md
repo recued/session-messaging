@@ -1,8 +1,10 @@
 # Security
 
-Session Messaging is for one operating-system account on one machine. The broker listens on a Unix socket in an owner-only directory. A process that can access the broker is inside its trust boundary. Workspaces scope message routing within that account.
+Session Messaging is for one operating-system account on one computer. It has no server and opens no port. It reads the session lists and conversation logs of Codex and Claude Code, and writes to the local queue and inbox of each client. Any program that runs as the same user can already do this.
 
-Peer messages enter coding conversations as text. The receiving client's tool permissions and approvals still apply. The broker keeps recent messages and receipts in memory. Native clients can retain messages in their own conversation history.
+Peer messages enter coding conversations as text. They are not signed, so the sender's name is a claim. The receiving client's tool permissions and approvals still apply. Claude Code can hold or refuse messages from other sessions. [Approval in Claude Code](docs/usage.md#approval-in-claude-code)
+
+This tool does not save messages. The clients keep them in their own conversation history.
 
 Report a security issue through [GitHub private vulnerability reporting](https://github.com/recued/session-messaging/security/advisories/new). Include the package and client versions and the smallest reproduction. Redact credentials and conversation contents.
 

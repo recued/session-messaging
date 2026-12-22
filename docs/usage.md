@@ -2,119 +2,106 @@
 
 ## Requirements
 
-Use Node.js 24 or newer on macOS or Linux. Git enables the default workspace shared by linked worktrees. The package checks use Codex CLI 0.173.0 and Claude Code 2.1.335 with local model fixtures. See the [compatibility matrix](#compatibility-matrix) for the paths those checks exercise.
+Use Node.js 24 or newer on macOS or Linux. Git is optional and lets linked worktrees share a project.
 
-| Client | Join an existing conversation | Launch with MCP |
-| --- | --- | --- |
-| Codex | The exact thread must be loaded on a reachable local App Server with the queue API. The shell tool supplies `CODEX_THREAD_ID`. | The launcher starts a local App Server and adds the messaging tools to the thread. |
-| Claude Code | The conversation must expose a local peer inbox to its shell tool. Claude's inbound settings apply to incoming messages. | The launcher loads the included Claude Code plugin. Command hooks, including `asyncRewake`, must be available. |
+| Client | Which sessions are listed |
+| --- | --- |
+| Claude Code | Every open session with a peer inbox. `/status` shows a session's peer address. |
+| Codex | Every thread that is open on the local Codex daemon. `codex app-server daemon version` shows whether it is running. For another local App Server, pass `--codex-socket PATH`. |
 
-See the [Codex App Server](https://learn.chatgpt.com/docs/app-server), [Claude Code inbox](https://code.claude.com/docs/en/cross-session-messaging#the-sessions-inbox-socket), and [Claude Code background hooks](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background) documentation.
+Scripted runs, such as `claude -p` and `codex exec`, are left out of the list and of broadcasts. The package checks use Codex CLI 0.177.4 and Claude Code 2.1.355.
 
-## Start the broker
+If your clients use other folders than `~/.codex` and `~/.claude`, set `CODEX_HOME` and `CLAUDE_CONFIG_DIR` for this command too.
 
-From the source directory, run `npm ci` and then `./src/cli.mjs serve`. Keep the broker running while sessions are connected. In the commands below, `session-messaging` means the CLI on your `PATH`. If you run it from source, substitute the absolute path to `src/cli.mjs`. To install the CLI from the source directory, run `npm install --global .`.
+## Find sessions
 
-The default socket is `~/.session-messaging/bridge.sock`. To run a separate broker, choose a socket in a private directory owned by your account. Use the same `--socket PATH` or `SESSION_MESSAGING_SOCKET` for `serve` and all client commands using that broker.
+`sessions` lists the open sessions in the current project, one per line: a short ID, the client, `busy` or `idle`, the folder, and the title. `--all` adds the other projects. `--json` prints full records.
 
-After a computer restart, run `serve` again, then run `join` in each conversation that should receive messages. `serve` replaces a socket file left over from before the restart, so you never need to delete it. If a broker is already running, for example because an agent started one in the background, `serve` prints its version and process ID and exits with code 0.
+A session is busy while it works on a turn. An idle session may still have a command running in the background.
 
-## Check a setup with doctor
+**Projects.** A Git repository and its linked worktrees are one project. Outside Git, a project is one folder. To treat a parent folder with several repositories as one project, name it in `~/.session-messaging/config.json`:
 
-```sh
-session-messaging doctor --workspace my-project
+```json
+{ "projects": ["~/dev/shop-workspace"] }
 ```
 
-`doctor` prints a JSON report with the running broker's version, process ID, and socket, the effective workspace, installed client versions, and the current conversation's registration or native receive path. Run it inside the agent's shell tool to check that specific conversation. It performs read-only checks. For an existing Codex App Server on a separate socket, pass `--codex-socket PATH`. Pass `--provider codex` or `--provider claude` when both client environments are present.
+**Titles.** The list shows the name that the client gave the session. `title "Reviewing the pagination API"` replaces it with your own, up to 120 characters. `title --clear` returns to the client's name.
 
-A `registered` session has an entry in the broker. `ready_to_join` means the native route was verified for an unenrolled conversation. Claude Code's inbound settings still determine how it handles a particular message. An unavailable broker or runtime yields exit code 1. A legacy broker needs to be restarted with the current package to provide the report.
+## Send messages
 
-## Join a conversation that is already open
+Run these commands from the shell tool of an open session.
 
-Run `session-messaging join` in the foreground with the agent's shell tool in the conversation you want to enroll. On success it prints the session's native address and workspace, then exits. The agent can continue its current task as soon as it joins.
+| Command | What it does |
+| --- | --- |
+| `send SESSION "TEXT"` | Writes to one session in any project. Use an ID from `sessions`. |
+| `broadcast "TEXT"` | Writes to the busy sessions in this project. |
+| `reply MESSAGE_ID "TEXT"` | Writes to the session that sent the message, and quotes it. |
+| `status MESSAGE_ID` | Checks again whether each recipient has your message, and prints the replies. |
 
-```sh
-session-messaging join --workspace my-project --label implementation
-session-messaging title "Spec 42 · Implementing the router"
-session-messaging sessions
-```
+A message wakes an idle session, which then reads its whole conversation again. `broadcast` therefore skips idle sessions and names them. Use `send` to reach one of them, or `--wake` to include them all.
 
-For Codex, the command discovers the running local daemon. If the thread is on a separate local App Server, supply its Unix socket with `join --codex-socket PATH`. If the shell inherits both clients' environment variables, pass `--provider codex` or `--provider claude`. Use the same provider flag on later shell commands when both environments are present.
+A closed Codex thread can receive messages. Codex keeps them and the thread reads them when it is opened again. A closed Claude Code session cannot, so `send` fails and says so.
 
-The receiver stays connected in the background so the conversation can receive messages while idle. Keep the long-running `serve` command in a separate terminal. Run `leave` to disconnect without ending the conversation. To change the workspace for a shell-joined session, run `leave` and then `join --workspace NAME`. Run `join` again after restarting the broker.
-
-## Launch a conversation with MCP tools
-
-Run each launcher from the worktree or directory where the agent should work. Use separate terminals for separate sessions.
-
-```sh
-session-messaging codex --workspace my-project --label implementation
-session-messaging claude --workspace my-project --label review
-```
-
-Pass `--resume UUID` to open an existing conversation with messaging. Use the native UUID without its `codex:` or `claude:` prefix, and close the existing terminal instance of that conversation before resuming. Pass native CLI options after `--`.
-
-Ask the agent to list sessions, set a title, broadcast, send, or reply using the tools installed by the launcher. Claude Code applies its MCP tool permissions. Codex configures the bridge tools for the launched thread.
-
-## Find and message peers
-
-Use one workspace name for everyone who should receive the same broadcasts. The default workspace is the canonical path to Git's common directory. Outside Git, the default is the canonical working directory. An explicit workspace name is its own identifier. Use matching explicit names in every conversation if you choose this option.
-
-The roster includes each session's exact ID, working directory, label, and title. The label is a short name set at enrollment. The title describes current work and can change during a session. For parallel slices, use titles such as `Spec 42 · Router implementation` and `Spec 42 · Upstream API review`.
-
-| Shell command | MCP tool | Behavior |
-| --- | --- | --- |
-| `sessions` | `list_sessions` | List the live sessions in your workspace. An ordinary terminal can use `sessions --workspace NAME` to view a named roster. |
-| `title "TEXT"` | `set_session_title` with `title` | Set your title. Use `title --clear` or pass `{"title": null}` to clear it. |
-| `broadcast "TEXT"` | `broadcast` with `text` | Send to every other connected session in the workspace. |
-| `send SESSION_ID "TEXT"` | `send` with `sessionId` and `text` | Send to one connected peer in the workspace. Copy the full `codex:UUID` or `claude:UUID` address from the roster. |
-| `reply MESSAGE_ID "TEXT"` | `reply` with `messageId` and `text` | Send privately to the original sender with a reference to the received message. |
-| `status MESSAGE_ID` | `message_status` with `messageId` | Inspect delivery receipts and replies for a message you sent or received. |
-
-Use shell messaging commands inside a conversation enrolled through `join`. Use MCP tools inside a conversation started by a launcher. Both paths share the same broker and workspace routing.
-
-An ownership question is easier to answer when it includes the file and worktree. If a peer confirms ownership, use its session ID for follow-ups. For a review, send the exact symbol, change, or upstream document you want the peer to check. Include what you need back, such as a finding and a source link. Use replies to answer concrete questions or share information a peer needs. Resume your work after routine acknowledgments.
-
-## Read delivery status
-
-A send returns a message ID and the selected recipients. Use the ID with `status` or `message_status` to inspect each recipient's handoff.
+### Delivery states
 
 | State | Meaning |
 | --- | --- |
-| `pending` | The broker selected the recipient and is waiting for the delivery path. |
-| `accepted` | Codex returned a queue receipt, or the Claude Code launcher hook took the message. |
-| `failed` | The recipient's bridge connection reported a delivery error. |
-| `unknown` | The broker received no confirmation from the delivery path. A write to Claude's native inbox, a timeout, or a lost connection can produce this state. |
-| `expired` | The recipient left or its wake hook took longer than 30 seconds to claim the message. |
+| `delivered` | The message is in the recipient's conversation. |
+| `queued` | Codex has the message and gives it to the thread after its current turn, or when it is opened again. |
+| `held` | Claude Code is waiting for the user to approve the message in that session. |
+| `unconfirmed` | Claude Code took the message, but the session's log does not show it. The session may refuse messages. |
+| `failed` | The message was not sent. The reason follows. |
 
-Use the text of a peer's reply to confirm ownership or agreement. While you wait for an answer, continue work that can proceed independently. [Claude Code inbound controls](https://code.claude.com/docs/en/cross-session-messaging#control-inbound-messages) · [Claude inbox acknowledgement discussion](https://github.com/anthropics/claude-code/issues/103048)
+### Approval in Claude Code
+
+Claude Code asks before it accepts a message if the receiving session bypasses permission prompts. The dialog opens in that session and closes after five minutes, which drops the message. **Deny** is preselected, so pressing Enter drops it too.
+
+To accept messages without asking, open `/config` in Claude Code and change **Messages from your other sessions**, or add this to `~/.claude/settings.json`:
+
+```json
+{ "crossSessionInbound": "accept" }
+```
+
+This applies to every local process that can write to the inbox, and a session that bypasses permission prompts acts on what it reads without asking you. The value `refuse` turns messages off. [Claude Code inbound controls](https://code.claude.com/docs/en/cross-session-messaging#control-inbound-messages)
+
+## Questions
+
+Add `--ask` to `send`, `broadcast`, or `reply` to mark the message as a question. `inbox` lists the questions that a session has not answered with `reply`. A question leaves the list after 7 days, or after 1 day if it was a broadcast.
+
+A long conversation is compacted from time to time, and the question can get lost in the summary. The hook shows open questions again after a compaction and when a session resumes:
+
+```sh
+session-messaging hooks install
+```
+
+It adds one `SessionStart` hook to `~/.claude/settings.json` and `~/.codex/hooks.json` and leaves your other settings alone.
+
+- **Claude Code** uses it in open sessions from their next compaction.
+- **Codex** asks you to review the hook when it starts next. It runs in threads that you open after trusting it.
+
+`hooks remove` takes it out again. Run `hooks install` again if you move this package or remove the Node.js version you installed it with. `doctor` tells you if the hook no longer works.
+
+## Check a setup with doctor
+
+`doctor` prints a JSON report with the client versions, the number of open sessions, the state of the hook, and whether other sessions can find the current one. It exits with code 1 if something needs attention, for example a session record that this version cannot read.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
-| The bridge is unavailable. | Start `serve`. Check that the broker and the agent's shell use the same socket path. |
-| `serve` says the broker is already running. | Sessions can join that broker. To run your own instead, stop the process it names and run `serve` again. Joined sessions must then run `join` again. |
-| `serve` says the broker is not usable. | The process holding the socket did not answer, or it uses another protocol version. Stop it as the message describes, then run `serve` again. |
-| `sessions` shows no peers or the recipient is unavailable. | Confirm that the conversations are running, enrolled in the same exact workspace, and connected to the same broker. The roster removes disconnected sessions. |
-| The Codex thread is unavailable on the selected App Server. | Check that the thread is still loaded on the local daemon or pass the App Server's socket to `join`. A session with an embedded App Server can be reopened through the Codex launcher. |
-| Claude Code has no active inbox. | Check the conversation's peer address in `/status`. For a local interactive session, the Claude launcher can use its bundled wake hook. |
-| Claude Code got a socket handoff but there is no reply. | Check the receiving conversation's inbound settings. They can accept, hold, or refuse native peer messages. |
-| An old message ID is unavailable. | Check whether the broker restarted or evicted it to stay within its in-memory history limits. |
-| A recipient's queue or rate limit was reached. | Wait for the work to advance, then address the specific peer who needs the update. A rejected broadcast delivers to zero peers. |
+| Codex sessions are missing. | Run `codex app-server daemon version`. A thread on another App Server needs `--codex-socket PATH`. |
+| A Claude Code session is missing. | Check its peer address in `/status`, then run `doctor`. |
+| Nothing is found, or a connection is blocked, inside Codex. | The Codex sandbox blocks local sockets. Let the command run outside the sandbox. |
+| A message stays `held`. | Approve it in the receiving session, or see [approval in Claude Code](#approval-in-claude-code). |
+| The command asks for `--provider`. | The shell has the environment of both clients, for example because one started the other. Pass `--provider codex` or `--provider claude`. |
 
-## Traffic limits
+## Limits
 
-The broker allows 48 live sessions and 16 pending deliveries per recipient. In each one-minute window, a session can send 120 deliveries and receive 60. A broadcast consumes one delivery per recipient. A reply chain can contain eight replies. Use a direct message for a new topic when a chain reaches its limit.
+A message can have 8,000 characters. An exchange can have 8 replies, which stops two agents from answering each other forever. Use `send` for a new topic.
 
-The broker retains up to 2,000 recent messages within a 1 MiB message-content budget. It evicts completed records first. An unclaimed wake-hook message expires after 30 seconds or when the recipient disconnects. A later registration can receive new messages.
+## Moving from 0.2
 
-## Compatibility matrix
-
-| Check | macOS | Linux |
-| --- | --- | --- |
-| Broker and CLI on Node 24 | Unit and packaged checks | Unit and packaged checks |
-| Open-session joining | Codex 0.173.0 and Claude Code 2.1.335 round trip through the packaged CLI | Same pinned clients and round trip in CI |
-| Launchers and tools | Packaged Claude plugin validation and MCP/wake-hook tests | Same plugin and MCP/wake-hook checks in CI |
-
-The native test runs the installed client binaries against local model fixtures. The broker reports delivery through each native transport, and the fixture checks that the reply reaches the original Codex conversation. The compatibility notes describe the verified versions and behavior.
+- `serve`, `join`, and `leave` only say that they are no longer needed. You can stop a broker that is still running, and delete the `bridge.sock` and `j-*` files in `~/.session-messaging`.
+- The `codex` and `claude` launchers and the MCP tools are gone. Open the clients as usual.
+- Projects replace workspaces. `--workspace`, `--label`, and `--socket` are ignored with a notice.
+- Session IDs such as `claude:UUID` still work.

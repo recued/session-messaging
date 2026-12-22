@@ -1,12 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.1
 
-- Report a broker that is already running, with its version and process ID, and exit `serve` with code 0. It used to fail and name only the socket file, which looked like a file left over from a computer restart.
-- Let one broker win when several start together. Two could previously run for the same socket path, and sessions could reach only one of them.
-- Leave a newer broker's socket in place when an older broker stops.
-- Stop the broker cleanly when its terminal closes.
-- Add the broker's process ID to `doctor`.
+Sessions no longer connect to a broker, so nothing has to be started or joined again after a computer restart.
+
+### Before you update
+
+- `serve`, `join`, and `leave` do nothing any more. Stop a broker that is still running.
+- The `codex` and `claude` launchers, the MCP tools, and the Claude Code plugin are removed. Open the clients as usual and use the shell commands.
+- Every open session can receive messages, including sessions that never joined. In Claude Code, set `crossSessionInbound` to `refuse` to turn this off.
+- `broadcast` skips idle sessions and names them. Add `--wake` to include them.
+- Commands print text. Use `sessions --json` for JSON.
+- Projects replace workspaces. A Git repository and its worktrees are one project, and `config.json` can name a parent folder.
+- The limits on messages per minute are removed, because nothing counts messages between commands. The limits on message length and reply chains stay.
+
+### Changes
+
+- List every open Codex and Claude Code session with its state, folder, and title.
+- Report whether Claude Code delivered a message or holds it for approval. It used to be `unknown`.
+- Deliver to closed Codex threads, which read the message when they are opened again.
+- Add `--ask` and `inbox` for questions that stay open until they are answered.
+- Add `hooks install`, which shows open questions again after a compaction or a restart.
+- Quote the original message in a reply.
+- Accept short session IDs.
+- Cut a title that is longer than 120 characters. It used to fail.
 
 ## 0.2.0-beta.1
 
