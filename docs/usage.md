@@ -139,7 +139,7 @@ This adds hooks to `~/.claude/settings.json` and `~/.codex/hooks.json` and leave
 | Claude Code | Claude looks at its own list of sessions with `ListAgents`. | The open Codex sessions in the project, which that list leaves out, and how to find the right session with `who`. |
 
 - **Claude Code** uses them in open sessions without a restart.
-- **Codex** asks you to review its hook when it starts next, and again whenever the hook changes. It runs in sessions that you open after trusting it.
+- **Codex** asks you to review its hook when it starts next, and again whenever the hook changes. It runs in sessions that you open after trusting it. In a session that is already open, `/hooks` can still show the hook from before the change.
 
 `hooks remove` takes them out again. Without the package, they do nothing. Run `hooks install` again if you move this package or remove the Node.js version you installed it with. `doctor` tells you if a hook is missing or no longer works.
 

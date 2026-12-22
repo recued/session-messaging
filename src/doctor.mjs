@@ -5,9 +5,10 @@ import { version } from './manifest.mjs';
 import { currentSession, openRoster } from './roster.mjs';
 
 const run = promisify(execFile);
+// In an open session, /hooks can still show the hook from before the change. The question at the start is about the current one.
 const NEEDS_REVIEW = {
-  untrusted: 'installed, but Codex waits for you to review it. Run /hooks in Codex.',
-  modified: 'installed, but it has changed since you approved it in Codex. Run /hooks there and approve it again.',
+  untrusted: 'installed, but Codex waits for you to review it. Start codex in another terminal, and it asks you.',
+  modified: 'installed, but it has changed since you approved it. Start codex in another terminal, and it asks you again.',
 };
 
 async function installedVersion(binary) {

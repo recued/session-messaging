@@ -368,7 +368,7 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.equal(execFileSync('sh', ['-c', `${orphan} 2>&1`], { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' }), '');
     assert.equal(JSON.parse(await readFile(join(dir, '.codex/hooks.json'), 'utf8')).hooks.SessionStart[0].hooks[0].command, command);
     assert.match((await cli(undefined, 'hooks', 'install')).stdout, /already installed.+\n.+already installed/);
-    for (const [trustStatus, status] of [['untrusted', /waits for you to review it/], ['modified', /has changed since you approved it/], ['trusted', /^installed$/]]) {
+    for (const [trustStatus, status] of [['untrusted', /waits for you to review it\. Start codex/], ['modified', /has changed since you approved it\. Start codex/], ['trusted', /^installed$/]]) {
       app.hooks = [{ command: 'echo hi', trustStatus: 'trusted' }, { command, trustStatus }];
       const { clients } = JSON.parse((await cli(undefined, 'doctor')).stdout);
       assert.equal(clients.claude.hook, 'installed');
