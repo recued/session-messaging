@@ -59,7 +59,7 @@ Every message names its sender and includes the command that answers it.
 
 - **Claude Code can hold a message for your approval.** It does this when the receiving session bypasses permission prompts. The sender sees `held`. [How to change it](docs/usage.md#approval-in-claude-code)
 - **A compaction or a restart can make a session forget a question.** `session-messaging hooks install` shows open questions again. [How the hook works](docs/usage.md#questions)
-- **Messages stay on your computer.** This tool has no server and does not save them. They live in the conversation logs that Codex and Claude Code keep anyway.
+- **There is no server, and this tool does not save messages.** A message becomes part of the receiving conversation, so that client logs it and sends it to its model provider like everything else in the conversation. [Security](SECURITY.md)
 
 ## Documentation
 

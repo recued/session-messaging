@@ -4,7 +4,7 @@ Session Messaging is for one operating-system account on one computer. It has no
 
 Peer messages enter coding conversations as text. They are not signed, so the sender's name is a claim. The receiving client's tool permissions and approvals still apply. Claude Code can hold or refuse messages from other sessions. [Approval in Claude Code](docs/usage.md#approval-in-claude-code)
 
-This tool does not save messages. The clients keep them in their own conversation history.
+This tool does not save messages. A message becomes part of the recipient's conversation, so that client logs it and sends it to its model provider. When Codex writes to Claude Code, the text therefore reaches the providers of both.
 
 Report a security issue through [GitHub private vulnerability reporting](https://github.com/recued/session-messaging/security/advisories/new). Include the package and client versions and the smallest reproduction. Redact credentials and conversation contents.
 
