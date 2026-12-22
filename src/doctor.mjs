@@ -18,13 +18,13 @@ async function installedVersion(binary) {
   }
 }
 
-async function brokerHealth(socketPath, sessionId) {
+export async function brokerHealth(socketPath, sessionId) {
   let peer;
   try {
     peer = await connectPeer(socketPath);
-    const { protocol, version, session } = await peer.request('health', { sessionId });
+    const { protocol, version, pid, session } = await peer.request('health', { sessionId });
     const status = protocol === 1 ? 'ready' : 'incompatible';
-    return { status, socketPath, version, protocol, session };
+    return { status, socketPath, version, protocol, pid, session };
   } catch (error) {
     if (error instanceof RemoteError && error.message === 'Unknown bridge operation') {
       return { status: 'legacy', socketPath, detail: 'Restart the broker with the current package to use doctor.' };

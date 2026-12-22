@@ -220,7 +220,7 @@ function createDirectory(now) {
         ...publicSession(session),
         transport: session.waitsForInbox ? 'claude-hook' : session.id.startsWith('codex:') ? 'codex-queue' : 'claude-inbox',
       };
-      return { version: manifest.version, protocol: 1, session: description ?? null };
+      return { version: manifest.version, protocol: 1, pid: process.pid, session: description ?? null };
     }
     if (method === 'delegate') {
       if (connection.session) throw new Error('This connection already belongs to a session');
@@ -291,9 +291,10 @@ export async function startBroker(socketPath, { now = () => performance.now() } 
       directory.disconnect(connection);
     });
   });
-  await listenPrivateSocket(server, socketPath);
+  const removeSocketFile = await listenPrivateSocket(server, socketPath);
   return {
     close() {
+      removeSocketFile();
       for (const socket of sockets) socket.destroy();
       return new Promise((resolve) => server.close(resolve));
     },

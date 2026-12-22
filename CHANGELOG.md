@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Report a broker that is already running, with its version and process ID, and exit `serve` with code 0. It used to fail and name only the socket file, which looked like a file left over from a computer restart.
+- Let one broker win when several start together. Two could previously run for the same socket path, and sessions could reach only one of them.
+- Leave a newer broker's socket in place when an older broker stops.
+- Stop the broker cleanly when its terminal closes.
+- Add the broker's process ID to `doctor`.
+
 ## 0.2.0-beta.1
 
 - Expire unclaimed wake-hook deliveries after 30 seconds or when their recipient leaves.

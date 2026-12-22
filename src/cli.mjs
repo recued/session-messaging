@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { defaultSocket, isNativeId, startBroker } from './broker.mjs';
-import { connectPeer } from './ipc.mjs';
+import { bindPrefix, connectPeer } from './ipc.mjs';
 
 const entry = fileURLToPath(import.meta.url);
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -74,6 +74,20 @@ function shellParams(command, args, clear) {
   }
 }
 
+// An agent may have started the broker already, for example after a computer restart. Every
+// session can use that broker, so serve reports it and succeeds.
+async function runningBroker(socketPath) {
+  const { brokerHealth } = await import('./doctor.mjs');
+  const { status, version, pid, detail } = await brokerHealth(socketPath);
+  const stop = pid ? `run kill ${pid}` : `kill the process shown by lsof -U | grep '${bindPrefix(socketPath)}'`;
+  if (status !== 'ready' && status !== 'legacy') {
+    throw new Error(`The broker at ${socketPath} is not usable (${detail ?? status}). To replace it, ${stop}, then run serve again.`);
+  }
+  const facts = [version && `version ${version}`, pid && `process ${pid}`].filter(Boolean).join(', ');
+  return `Session messaging is already running at ${socketPath}${facts && ` (${facts})`}. Sessions can join it now.\n` +
+    `To replace it, ${stop}, then run serve again. Joined sessions must join again afterwards.\n`;
+}
+
 function print(value) {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
@@ -127,10 +141,17 @@ async function main(args) {
   }
   const socketPath = resolve(values.socket ?? process.env.SESSION_MESSAGING_SOCKET ?? defaultSocket);
   if (command === 'serve') {
-    const broker = await startBroker(socketPath);
+    let broker;
+    try {
+      broker = await startBroker(socketPath);
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE') throw error;
+      process.stdout.write(await runningBroker(socketPath));
+      return;
+    }
     const stop = async () => { await broker.close(); };
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
+    // SIGHUP arrives when the terminal closes or the user logs out.
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, stop);
     process.stdout.write(`Session messaging is listening at ${socketPath}\n`);
     return;
   }

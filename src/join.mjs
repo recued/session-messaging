@@ -110,6 +110,7 @@ async function attach({ socketPath, identity, codexSocket, workspace, label }) {
   const sockets = new Set();
   let broker;
   let native;
+  let removeSocketFile;
   let timer;
   let stopped = false;
 
@@ -119,6 +120,7 @@ async function attach({ socketPath, identity, codexSocket, workspace, label }) {
     clearTimeout(timer);
     broker?.close();
     native?.close();
+    removeSocketFile?.();
     if (server.listening) server.close();
     for (const socket of sockets) {
       if (socket === replySocket) socket.setTimeout(1_000, () => socket.destroy());
@@ -156,7 +158,7 @@ async function attach({ socketPath, identity, codexSocket, workspace, label }) {
   });
 
   const ready = (async () => {
-    await listenPrivateSocket(server, local.path);
+    removeSocketFile = await listenPrivateSocket(server, local.path);
     native = await openNativeReceiver(identity, codexSocket, stop);
     broker = await connectPeer(socketPath, async (method, message) => {
       if (method !== 'deliver') throw new Error('Unknown joined session operation');

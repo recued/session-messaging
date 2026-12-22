@@ -15,6 +15,8 @@ Each registration has one workspace, one provider-prefixed native UUID, and a wo
 
 The broker selects recipients when a message is sent. A broadcast selects all other currently connected sessions in the same workspace. A direct send selects one exact ID in that workspace. A reply selects the original sender and records the original message ID. Each delivered message includes its sender, workspace, working directory, message ID, send time, and any reply reference.
 
+A broker claims its socket path with a hard link, which fails if the path is taken. When several brokers start together, one of them serves the path and the others report it. A socket file at the path that refuses connections was left by a process that ended abruptly, and the next broker replaces it. A broker that stops removes only the socket file it created.
+
 The broker keeps session metadata and up to 2,000 recent messages in memory within a 1 MiB content budget. Pending deliveries belong to the recipient's current registration. An unclaimed wake-hook delivery expires after 30 seconds or when the recipient disconnects. A direct handoff already in progress can report `unknown` when the connection closes. The broker keeps receipts in memory and evicts completed records first. Restarting it clears its state. A client's own conversation history can retain delivered messages.
 
 The broker validates the full audience and capacity before publishing a broadcast. The Unix socket protocol bounds frame size and in-flight requests. Session and reply-chain limits also apply to requests from both CLI and MCP clients.

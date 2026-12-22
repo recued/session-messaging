@@ -17,13 +17,15 @@ From the source directory, run `npm ci` and then `./src/cli.mjs serve`. Keep the
 
 The default socket is `~/.session-messaging/bridge.sock`. To run a separate broker, choose a socket in a private directory owned by your account. Use the same `--socket PATH` or `SESSION_MESSAGING_SOCKET` for `serve` and all client commands using that broker.
 
+After a computer restart, run `serve` again, then run `join` in each conversation that should receive messages. `serve` replaces a socket file left over from before the restart, so you never need to delete it. If a broker is already running, for example because an agent started one in the background, `serve` prints its version and process ID and exits with code 0.
+
 ## Check a setup with doctor
 
 ```sh
 session-messaging doctor --workspace my-project
 ```
 
-`doctor` prints a JSON report with the running broker's version and socket, the effective workspace, installed client versions, and the current conversation's registration or native receive path. Run it inside the agent's shell tool to check that specific conversation. It performs read-only checks. For an existing Codex App Server on a separate socket, pass `--codex-socket PATH`. Pass `--provider codex` or `--provider claude` when both client environments are present.
+`doctor` prints a JSON report with the running broker's version, process ID, and socket, the effective workspace, installed client versions, and the current conversation's registration or native receive path. Run it inside the agent's shell tool to check that specific conversation. It performs read-only checks. For an existing Codex App Server on a separate socket, pass `--codex-socket PATH`. Pass `--provider codex` or `--provider claude` when both client environments are present.
 
 A `registered` session has an entry in the broker. `ready_to_join` means the native route was verified for an unenrolled conversation. Claude Code's inbound settings still determine how it handles a particular message. An unavailable broker or runtime yields exit code 1. A legacy broker needs to be restarted with the current package to provide the report.
 
@@ -92,6 +94,8 @@ Use the text of a peer's reply to confirm ownership or agreement. While you wait
 | Symptom | Check |
 | --- | --- |
 | The bridge is unavailable. | Start `serve`. Check that the broker and the agent's shell use the same socket path. |
+| `serve` says the broker is already running. | Sessions can join that broker. To run your own instead, stop the process it names and run `serve` again. Joined sessions must then run `join` again. |
+| `serve` says the broker is not usable. | The process holding the socket did not answer, or it uses another protocol version. Stop it as the message describes, then run `serve` again. |
 | `sessions` shows no peers or the recipient is unavailable. | Confirm that the conversations are running, enrolled in the same exact workspace, and connected to the same broker. The roster removes disconnected sessions. |
 | The Codex thread is unavailable on the selected App Server. | Check that the thread is still loaded on the local daemon or pass the App Server's socket to `join`. A session with an embedded App Server can be reopened through the Codex launcher. |
 | Claude Code has no active inbox. | Check the conversation's peer address in `/status`. For a local interactive session, the Claude launcher can use its bundled wake hook. |

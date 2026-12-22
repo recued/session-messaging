@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { lstat, mkdir, mkdtemp, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { once } from 'node:events';
 import { createConnection, createServer as createSocketServer } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as nextLoop, setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -19,14 +20,16 @@ import { connectPeer, MAX_FRAME_BYTES } from '../src/ipc.mjs';
 const entry = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 const exec = promisify(execFile);
 
-async function setup(t, options) {
+async function socketDirectory(t) {
   const dir = await mkdtemp('/tmp/session-messaging-test-');
-  const socket = join(dir, 'bridge.sock');
+  t.after(() => rm(dir, { force: true, recursive: true }));
+  return { dir, socket: join(dir, 'bridge.sock') };
+}
+
+async function setup(t, options) {
+  const { dir, socket } = await socketDirectory(t);
   const broker = await startBroker(socket, options);
-  t.after(async () => {
-    await broker.close();
-    await rm(dir, { force: true, recursive: true });
-  });
+  t.after(() => broker.close());
   return { dir, socket };
 }
 
@@ -50,6 +53,61 @@ async function eventually(probe) {
   }
   assert.fail('The expected session or message did not arrive');
 }
+
+test('serve replaces a leftover socket, reports a running broker, and cleans up when its terminal closes', { timeout: 15_000 }, async (t) => {
+  const { dir, socket } = await socketDirectory(t);
+  const args = [entry, 'serve', '--socket', socket];
+  async function serve() {
+    const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'inherit'] });
+    t.after(() => child.kill('SIGKILL'));
+    assert.match(String((await once(child.stdout, 'data'))[0]), /is listening/);
+    return child;
+  }
+
+  // A computer restart ends the broker without giving it time to remove its socket.
+  const interrupted = await serve();
+  interrupted.kill('SIGKILL');
+  await once(interrupted, 'exit');
+  assert.ok((await lstat(socket)).isSocket());
+
+  const broker = await serve();
+  const { stdout } = await exec(process.execPath, args);
+  assert.match(stdout, new RegExp(`already running at ${socket} \\(version .+, process ${broker.pid}\\)`));
+
+  broker.kill('SIGHUP');
+  assert.deepEqual(await once(broker, 'exit'), [0, null]);
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test('serve fails when the process holding the socket does not answer', { timeout: 10_000 }, async (t) => {
+  const { socket } = await socketDirectory(t);
+  const holder = createSocketServer((client) => client.destroy());
+  await new Promise((resolve) => holder.listen(socket, resolve));
+  t.after(() => holder.close());
+  await assert.rejects(exec(process.execPath, [entry, 'serve', '--socket', socket]), /is not usable .+ lsof -U/);
+});
+
+test('a broker that stops leaves a newer broker reachable', async (t) => {
+  const { socket } = await socketDirectory(t);
+  const older = await startBroker(socket);
+  await unlink(socket);
+  const newer = await startBroker(socket);
+  t.after(() => newer.close());
+  await older.close();
+  const peer = await connectPeer(socket);
+  t.after(() => peer.close());
+  assert.equal((await peer.request('health', {})).pid, process.pid);
+});
+
+test('a broker that loses the socket path while starting yields to the new owner', async (t) => {
+  const { socket } = await socketDirectory(t);
+  const yielded = assert.rejects(startBroker(socket), { code: 'EADDRINUSE' });
+  while (!existsSync(socket)) await nextLoop();
+  await unlink(socket);
+  const owner = await startBroker(socket);
+  t.after(() => owner.close());
+  await yielded;
+});
 
 test('broadcasts reach workspace peers, replies are private, and exact session IDs survive reconnect', async (t) => {
   const { socket } = await setup(t);

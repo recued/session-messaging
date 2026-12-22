@@ -1,9 +1,12 @@
-import { lstatSync, unlinkSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { linkSync, lstatSync, unlinkSync } from 'node:fs';
 import { createConnection } from 'node:net';
-import { dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const CONNECT_TIMEOUT_MS = 3_000;
+const SETTLE_MS = 100;
 export const MAX_FRAME_BYTES = 2 * 1024 * 1024;
 const MAX_REQUESTS = 64;
 
@@ -17,15 +20,67 @@ export function checkPrivateDirectory(socketPath) {
   }
 }
 
+// Tools such as lsof show a server under the name it was bound to, which starts with this.
+export function bindPrefix(socketPath) {
+  return join(dirname(socketPath), basename(socketPath).slice(0, -5));
+}
+
+// Listens at socketPath and returns a function that removes the socket file again.
+//
+// The server binds a temporary name, then claims the real one with a hard link, which fails if
+// the name is taken. A socket at the real path is therefore either listening or left over, and
+// processes that start together cannot both claim it. Closing a server deletes the name it was
+// bound to, so with a temporary name it cannot delete the socket of a process that came later.
 export async function listenPrivateSocket(server, socketPath) {
   const maxPathBytes = process.platform === 'darwin' ? 103 : 107;
-  if (Buffer.byteLength(socketPath) > maxPathBytes) throw new Error('Unix socket path is too long. Choose a shorter socket directory.');
+  const temporary = `${bindPrefix(socketPath)}.${randomBytes(3).toString('base64url')}`;
+  if ([socketPath, temporary].some((path) => Buffer.byteLength(path) > maxPathBytes)) {
+    throw new Error('Unix socket path is too long. Choose a shorter socket directory.');
+  }
   checkPrivateDirectory(socketPath);
-  await removeStaleSocket(socketPath);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(socketPath, resolve);
+    server.listen(temporary, resolve);
   });
+  const own = lstatSync(temporary);
+  try {
+    do {
+      await claimPath(temporary, socketPath);
+      // A process that found the previous socket left over may be about to delete it, and would
+      // delete this one instead. Give it time to finish, then make sure the path is still ours.
+      await delay(SETTLE_MS);
+    } while (!isAtPath(socketPath, own));
+  } catch (error) {
+    server.close();
+    throw error;
+  }
+  unlinkSync(temporary);
+  return () => removeSocket(socketPath, own);
+}
+
+async function claimPath(temporary, socketPath) {
+  for (;;) {
+    try {
+      linkSync(temporary, socketPath);
+      return;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    await removeStaleSocket(socketPath);
+  }
+}
+
+function isAtPath(socketPath, { dev, ino }) {
+  const current = lstatSync(socketPath, { throwIfNoEntry: false });
+  return current?.dev === dev && current.ino === ino;
+}
+
+function removeSocket(socketPath, info) {
+  try {
+    if (isAtPath(socketPath, info)) unlinkSync(socketPath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
 }
 
 async function removeStaleSocket(socketPath) {
@@ -48,12 +103,7 @@ async function removeStaleSocket(socketPath) {
   } catch (error) {
     if (error.code !== 'ECONNREFUSED' && error.code !== 'ENOENT') throw error;
   }
-  try {
-    const current = lstatSync(socketPath);
-    if (current.ino === old.ino && current.dev === old.dev) unlinkSync(socketPath);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
+  removeSocket(socketPath, old);
 }
 
 // Requests run in either direction over the same private Unix socket.
