@@ -62,6 +62,8 @@ const details = {
   unlisted: 'closed, or open outside the Codex daemon. It reads the message when it is opened again or gets its next prompt',
 };
 
+// A reader such as head can close the pipe before the end of the output.
+for (const stream of [process.stdout, process.stderr]) stream.on('error', (error) => { if (error.code !== 'EPIPE') throw error; });
 const print = (text) => process.stdout.write(`${text}\n`);
 const count = (number, noun) => `${number} ${noun}${number === 1 ? '' : 's'}`;
 const quoted = (path) => (/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`);

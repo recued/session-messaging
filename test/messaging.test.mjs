@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { chmod, lstat, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -488,6 +488,12 @@ suite('session messaging', { concurrency: 4 }, () => {
       assert.equal(code, 1);
       assert.match(stderr, /^Session messaging: Not sent\.\n  failed .+ \(the sandbox of this shell blocked the connection. Run the command outside the sandbox\)\n$/);
     }
+  });
+
+  test('ends quietly when a reader closes its output early', () => {
+    const entry = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+    const { stderr } = spawnSync('sh', ['-c', '{ "$0" "$1" --help; echo "exit $?" >&2; } | true', process.execPath, entry], { encoding: 'utf8' });
+    assert.equal(stderr, 'exit 0\n');
   });
 
   test('finds a line wherever it falls in a large log', async (t) => {

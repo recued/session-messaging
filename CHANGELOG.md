@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- End quietly when a reader such as `head` closes the output early. It used to print a Node.js error.
+
 ## 0.4.0
 
 Agents asked every session because they could not see which one to ask. `who` finds the one that worked on a file, a commit, or a topic.
