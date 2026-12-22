@@ -24,11 +24,19 @@ function isSocket(path) {
   return lstatSync(path, { throwIfNoEntry: false })?.isSocket() ?? false;
 }
 
+function startupTime() {
+  try {
+    return Date.now() - uptime() * 1_000;
+  } catch {
+    return 0; // The Codex sandbox does not allow this call.
+  }
+}
+
 // Claude Code keeps one record per running process. An abrupt end, such as a power loss, leaves
 // the record behind, and after the restart its process ID can belong to something else.
 export function claudeSessions() {
   const directory = join(claudeHome(), 'sessions');
-  const startedUp = Date.now() - uptime() * 1_000;
+  const startedUp = startupTime();
   const sessions = new Map();
   const notes = [];
   for (const name of existsSync(directory) ? readdirSync(directory) : []) {

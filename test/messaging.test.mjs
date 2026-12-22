@@ -265,6 +265,34 @@ suite('session messaging', { concurrency: 4 }, () => {
     assert.match(JSON.parse(stdout).notes[0], /version 2\.0\.0\) is not listed: its record has no messagingSocketPath/);
   });
 
+  test('explains what a sandbox blocks', async (t) => {
+    const { dir, cli, codex, claude, app } = await fixture(t);
+    const [me, peer] = [await codex(), await claude()];
+    app.stop();
+    const sandbox = join(dir, 'sandbox.mjs');
+    await writeFile(sandbox, `
+      import { syncBuiltinESMExports } from 'node:module';
+      import net from 'node:net';
+      import os from 'node:os';
+      const blocked = () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); };
+      Object.assign(os, { uptime: blocked });
+      Object.assign(process, { kill: blocked });
+      Object.assign(net, { createConnection(path) {
+        const socket = new net.Socket();
+        process.nextTick(() => socket.destroy(Object.assign(new Error(\`connect EPERM \${path}\`), { code: 'EPERM' })));
+        return socket;
+      } });
+      syncBuiltinESMExports();
+    `);
+    const sandboxed = { ...me, env: { ...me.env, NODE_OPTIONS: `--import=${sandbox}` } };
+    const listed = await cli(sandboxed, 'sessions');
+    assert.match(listed.stdout, new RegExp(`${peer.short}  Claude Code  busy`));
+    assert.match(listed.stderr, /Codex sessions are not listed.+ or the sandbox of this shell blocked it/);
+    const { code, stderr } = await cli(sandboxed, 'send', peer.short, 'Hello');
+    assert.equal(code, 1);
+    assert.match(stderr, /failed .+the sandbox of this shell blocked the connection. Run the command outside the sandbox/);
+  });
+
   test('finds a line wherever it falls in a large log', async (t) => {
     const { dir } = await fixture(t);
     const path = join(dir, 'large.jsonl');
