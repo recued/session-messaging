@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
 
 - Search a log while its client is writing to it. `status` and the other commands that read logs could end with `The value of "size" is out of range`.
 
