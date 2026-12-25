@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, lstat, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, lstat, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { suite, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -506,6 +506,18 @@ suite('session messaging', { concurrency: 4 }, () => {
     await writeFile(path, `${before}\n${target}\n${'y'.repeat(1_000)}\nlast OTHER line`);
     assert.deepEqual([...matchingLines(path, ['MARKER', 'OTHER'])], [target, 'last OTHER line']);
     assert.deepEqual([...matchingLines(path, ['MARKER'], chunk + 200_000)], []);
+  });
+
+  test('searches a log while its client adds to it', async (t) => {
+    const { dir } = await fixture(t);
+    const path = join(dir, 'growing.jsonl');
+    const first = `MARKER ${'x'.repeat(1_000)}`;
+    await writeFile(path, `${first}\n`);
+    const lines = matchingLines(path, ['MARKER']);
+    assert.equal(lines.next().value, first);
+    await appendFile(path, 'other\nMARKER\n');
+    assert.deepEqual([...lines], []);
+    assert.deepEqual([...matchingLines(path, ['MARKER'])], [first, 'MARKER']);
   });
 });
 

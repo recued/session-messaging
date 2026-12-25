@@ -49,7 +49,8 @@ export function* matchingLines(path, markers, from = 0) {
     const chunk = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, Math.max(size - from, overlap + 1)));
     let end = 0;
     for (let position = from; position < size; position += chunk.length - overlap) {
-      const length = readSync(fd, chunk, 0, chunk.length, position);
+      // The client can add to the log during the search. The next search finds what it adds.
+      const length = readSync(fd, chunk, 0, Math.min(chunk.length, size - position), position);
       for (const hit of hitsIn(chunk.subarray(0, length), needles)) {
         if (position + hit < end) continue;
         const start = lineStart(fd, position + hit);
